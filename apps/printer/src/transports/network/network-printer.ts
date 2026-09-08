@@ -33,7 +33,7 @@ export async function getNetworkStatus(
     const response = await transport.queryStatus(ESC_POS_STATUS_QUERY, ESC_POS_STATUS_RESPONSE_BYTES);
 
     // 응답이 전혀 없으면 해당 프린터가 실시간 상태를 지원하지 않는 것으로 봅니다
-    if (response.byteLength === 0) {
+    if (response.byteLength < ESC_POS_STATUS_RESPONSE_BYTES) {
       throw new PrinterError({
         code   : "ERR_CONNECTION_TIMEOUT",
         message: "Network printer did not respond to ESC/POS status query"

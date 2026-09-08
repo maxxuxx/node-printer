@@ -13,7 +13,7 @@ export class SerialSession {
   private port?: SerialPortConnection;
 
   constructor(
-    readonly target: NormalizedSerialPrinterTarget,
+    public target: NormalizedSerialPrinterTarget,
     private readonly SerialPort: SerialPortConstructor
   ) {}
 
@@ -39,7 +39,7 @@ export class SerialSession {
           message     : normalized.message,
           cause       : normalized.cause,
           retryable   : false,
-          partial     : written > 0 && written < data.byteLength,
+          partial     : true,
           bytesWritten: written
         });
       }
@@ -54,7 +54,16 @@ export class SerialSession {
         "drain"
       );
     } catch (error) {
-      throw normalizeSerialError(error, "drain");
+      const normalized = normalizeSerialError(error, "drain");
+
+      throw new PrinterError({
+        code        : normalized.code,
+        message     : normalized.message,
+        cause       : normalized.cause,
+        retryable   : false,
+        partial     : true,
+        bytesWritten: written
+      });
     }
 
     return written;
@@ -76,6 +85,9 @@ export class SerialSession {
           finish();
         }
       };
+
+      const onError = (error: Error): void => finish(error);
+
       const finish = (error?: Error | null): void => {
         if (settled) {
           return;
@@ -84,6 +96,7 @@ export class SerialSession {
         settled = true;
         clearTimeout(timer);
         port.off?.("data", onData);
+        port.off?.("error", onError);
 
         if (error) {
           reject(normalizeSerialError(error, "read"));
@@ -94,8 +107,13 @@ export class SerialSession {
       };
       const timer = setTimeout(() => finish(), this.target.timeoutMs);
 
+      port.on?.("error", onError);
       port.on?.("data", onData);
-      port.write(query, finish);
+      port.write(query, (error) => {
+        if (error) {
+          finish(error);
+        }
+      });
     });
   }
 
@@ -126,14 +144,34 @@ export class SerialSession {
     }
 
     const port = new this.SerialPort(toSerialOpenOptions(this.target));
+    let abandoned = false;
+
+    // open callback이 timeout 이후에 도착하면 늦게 열린 포트를 정리합니다.
+    port.on?.("error", () => {});
 
     try {
       await withSerialTimeout(
-        callbackToPromise((done) => port.open(done)),
+        callbackToPromise((done) => port.open((error) => {
+          if (abandoned && !error && port.isOpen) {
+            port.close(() => {});
+          }
+
+          done(error);
+        })),
         this.target.timeoutMs,
         "open"
       );
     } catch (error) {
+      abandoned = true;
+
+      if (port.isOpen) {
+        await withSerialTimeout(
+          callbackToPromise((done) => port.close(done)),
+          this.target.timeoutMs,
+          "close"
+        ).catch(() => undefined);
+      }
+
       throw normalizeSerialError(error, "open");
     }
 
@@ -144,10 +182,7 @@ export class SerialSession {
 
 function getOpenSignature(target: NormalizedSerialPrinterTarget): string {
   return JSON.stringify({
-    open       : toSerialOpenOptions(target),
-    timeoutMs  : target.timeoutMs,
-    chunkSize  : target.chunkSize,
-    idleCloseMs: target.idleCloseMs
+    open: toSerialOpenOptions(target)
   });
 }
 

@@ -147,9 +147,11 @@ describe("printer-network", () => {
 
     await expect(printer.print(Uint8Array.from([1]))).rejects.toMatchObject({
       code: "ERR_WRITE_TIMEOUT",
-      retryable: true
+      retryable: false,
+      partial: true,
+      bytesWritten: 0
     });
-    expect(sockets.items).toHaveLength(4);
+    expect(sockets.items).toHaveLength(1);
   });
 
   it("retries retryable connection failures", async () => {

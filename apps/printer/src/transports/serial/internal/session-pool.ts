@@ -6,6 +6,7 @@ import type { NormalizedSerialPrinterTarget } from "./target.js";
 type SessionRecord = {
   session: SerialSession;
   timer  ?: ReturnType<typeof setTimeout>;
+  closeToken?: object;
 };
 
 const pools = new Set<SerialSessionPool>();
@@ -29,6 +30,7 @@ export class SerialSessionPool {
       clearRecordTimer(existing);
 
       if (existing.session.matches(target, SerialPort)) {
+        existing.session.target = target;
         return existing.session;
       }
 
@@ -50,9 +52,11 @@ export class SerialSessionPool {
     }
 
     clearRecordTimer(record);
+    const closeToken = {};
+    record.closeToken = closeToken;
     record.timer = setTimeout(() => {
       void enqueueSerialOperation(path, async () => {
-        if (this.sessions.get(key) !== record) {
+        if (this.sessions.get(key) !== record || record.closeToken !== closeToken) {
           return;
         }
 
@@ -103,6 +107,8 @@ export async function closeAllSerialSessions(): Promise<void> {
 }
 
 function clearRecordTimer(record: SessionRecord): void {
+  record.closeToken = undefined;
+
   if (record.timer) {
     clearTimeout(record.timer);
     record.timer = undefined;

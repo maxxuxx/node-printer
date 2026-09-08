@@ -62,7 +62,11 @@ export function writeChunk(
   timeoutMs: number
 ): Promise<void> {
   return new Promise((resolve, reject) => {
-    let settled = false;
+    let settled      = false;
+    let callbackDone = false;
+    let writeReturned = false;
+    let needsDrain   = false;
+    let drained      = false;
 
     const finish = (error?: unknown): void => {
       if (settled) {
@@ -70,7 +74,10 @@ export function writeChunk(
       }
 
       settled = true;
-      cleanup();
+      clearTimeout(timeout);
+      socket.off("error", onError);
+      socket.off("drain", onDrain);
+      socket.off("close", onClose);
 
       if (error) {
         reject(normalizeNetworkError(error, "write"));
@@ -80,14 +87,23 @@ export function writeChunk(
       resolve();
     };
 
-    const cleanup = (): void => {
-      clearTimeout(timeout);
-      socket.off("error", onError);
-      socket.off("drain", onDrain);
-    };
-
     const onError = (error: Error): void => finish(error);
-    const onDrain = (): void => finish();
+    const onDrain = (): void => {
+      drained = true;
+      confirm();
+    };
+    const onClose = (): void => finish(
+      new PrinterError({
+        code     : "ERR_WRITE_TIMEOUT",
+        message  : "Network connection closed before write confirmation",
+        retryable: false
+      })
+    );
+    const confirm = (): void => {
+      if (writeReturned && callbackDone && (!needsDrain || drained)) {
+        finish();
+      }
+    };
 
     const timeout = setTimeout(() => {
       finish(
@@ -100,26 +116,29 @@ export function writeChunk(
     }, timeoutMs);
 
     socket.once("error", onError);
+    socket.once("drain", onDrain);
+    socket.once("close", onClose);
 
-    let bufferAvailable: boolean;
+    if (socket.destroyed) {
+      onClose();
+      return;
+    }
 
     try {
-      bufferAvailable = socket.write(data, (error) => {
+      needsDrain = !socket.write(data, (error) => {
         if (error) {
           finish(error);
+          return;
         }
+
+        callbackDone = true;
+        confirm();
       });
+      writeReturned = true;
+      confirm();
     } catch (error) {
       finish(error);
-      return;
     }
-
-    if (bufferAvailable) {
-      finish();
-      return;
-    }
-
-    socket.once("drain", onDrain);
   });
 }
 

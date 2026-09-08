@@ -196,7 +196,7 @@ export class NetworkPrinterTransport {
           ESC_POS_STATUS_RESPONSE_BYTES
         );
 
-        if (response.byteLength === 0) {
+        if (response.byteLength < ESC_POS_STATUS_RESPONSE_BYTES) {
           throw new PrinterError({
             code     : "ERR_CONNECTION_TIMEOUT",
             message  : "Network printer did not respond to the ESC/POS status query",
@@ -218,8 +218,8 @@ export class NetworkPrinterTransport {
         code        : normalized.code,
         message     : normalized.message,
         cause       : normalized.cause,
-        retryable   : written === 0,
-        partial     : written > 0 && written < data.byteLength,
+        retryable   : false,
+        partial     : true,
         bytesWritten: written
       });
     } finally {
