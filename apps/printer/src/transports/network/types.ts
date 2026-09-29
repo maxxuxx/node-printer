@@ -34,13 +34,18 @@ export interface NetworkSocket {
   once(event: "error", listener: (error: Error) => void): this;
   once(event: "drain", listener: () => void): this;
   once(event: "close", listener: () => void): this;
+  once(event: "end", listener: () => void): this;
+  once(event: "finish", listener: () => void): this;
   off(event: "connect", listener: () => void): this;
   off(event: "error", listener: (error: Error) => void): this;
   off(event: "drain", listener: () => void): this;
   off(event: "close", listener: () => void): this;
+  off(event: "end", listener: () => void): this;
+  off(event: "finish", listener: () => void): this;
   off(event: "data", listener: (chunk: Uint8Array) => void): this;
   write(data: Uint8Array, callback: (error?: Error | null) => void): boolean;
   end(): this;
+  resume?(): this;
   destroy(error?: Error): this;
 
   // 상태 조회 응답을 읽기 위한 data 이벤트 구독입니다 (node net.Socket 제공)

@@ -279,6 +279,13 @@ class FakeNetworkSocket extends EventEmitter implements NetworkSocket {
   }
 
   end(): this {
+    queueMicrotask(() => {
+      this.emit("finish");
+      this.emit("end");
+      this.destroyed = true;
+      this.emit("close", false);
+    });
+
     return this;
   }
 

@@ -270,6 +270,11 @@ class ControlledNetworkSocket extends EventEmitter implements NetworkSocket {
   }
 
   end(): this {
+    this.emit("finish");
+    this.emit("end");
+    this.destroyed = true;
+    this.emit("close", false);
+
     return this;
   }
 

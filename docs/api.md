@@ -95,7 +95,20 @@ await print(
 );
 ```
 
-Defaults are `port: 9100`, `timeoutMs: 5000`, `chunkSize: 16384`, and `retry.retries: 0`
+Defaults are `port: 9100`, `timeoutMs: 3000`, `chunkSize: 16384`,
+`retry.retries: 3`, `deliveryMode: "write"`, and `settleMs: 500`.
+
+Network printing half-closes the socket after writing the receipt and waits for
+the printer to close its side before releasing the next queued job. Local write
+callbacks alone do not confirm that TCP data has reached the printer. The
+`timeoutMs` limit also applies to this closing handshake; `settleMs` is an
+additional delay after a successful close, not a substitute for it.
+
+An early disconnect, reset, or closing timeout rejects with `partial: true` and
+`retryable: false`, since some or all of the receipt may already have printed.
+Only connection failures before submission are automatically retried. Printers
+must support orderly TCP close in response to the client's FIN. Neither
+`transmitted` nor `acknowledged` confirms physical paper completion.
 
 ### Serial
 

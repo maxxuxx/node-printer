@@ -12,6 +12,7 @@ import type {
   NormalizedNetworkPrinterTarget
 } from "../types.js";
 import { normalizeNetworkError } from "./errors.js";
+import { NetworkDelivery } from "./delivery.js";
 import { getRetryDelayMs, shouldRetry, sleep } from "./retry.js";
 import { chunks, createNodeConnection, waitForConnect, writeChunk } from "./socket.js";
 import { normalizeNetworkTarget } from "./target.js";
@@ -178,13 +179,22 @@ export class NetworkPrinterTransport {
     bytesWritten: number;
     acknowledged: boolean;
   }> {
-    const socket = await this.open();
-    let written  = 0;
+    let delivery: NetworkDelivery | undefined;
+    const socket = await this.open((connectedSocket) => {
+      delivery = new NetworkDelivery(connectedSocket, this.target.timeoutMs);
+    }).catch((error: unknown) => {
+      delivery?.dispose();
+      throw error;
+    });
+    const confirmation = delivery!;
+    let written = 0;
 
     try {
       for (const chunk of chunks(data, this.target.chunkSize)) {
+        confirmation.throwIfFailed();
         await writeChunk(socket, chunk, this.target.timeoutMs);
         written += chunk.byteLength;
+        confirmation.throwIfFailed();
       }
 
       let acknowledged = false;
@@ -195,6 +205,7 @@ export class NetworkPrinterTransport {
           ESC_POS_STATUS_QUERY,
           ESC_POS_STATUS_RESPONSE_BYTES
         );
+        confirmation.throwIfFailed();
 
         if (response.byteLength < ESC_POS_STATUS_RESPONSE_BYTES) {
           throw new PrinterError({
@@ -207,7 +218,7 @@ export class NetworkPrinterTransport {
         acknowledged = true;
       }
 
-      socket.destroy();
+      await confirmation.finish();
 
       return { bytesWritten: written, acknowledged };
     } catch (error) {
@@ -223,13 +234,14 @@ export class NetworkPrinterTransport {
         bytesWritten: written
       });
     } finally {
+      confirmation.dispose();
       if (this.socket === socket) {
         this.socket = undefined;
       }
     }
   }
 
-  private async open(): Promise<NetworkSocket> {
+  private async open(observe?: (socket: NetworkSocket) => void): Promise<NetworkSocket> {
     const socket = this.createConnection({
       host: this.target.host,
       port: this.target.port
@@ -238,6 +250,7 @@ export class NetworkPrinterTransport {
     // 단계별 listener가 해제된 뒤 프린터가 RST를 보내도 process로 새지 않게 합니다.
     socket.on?.("error", ignoreLateSocketError);
     this.socket = socket;
+    observe?.(socket);
 
     try {
       await waitForConnect(socket, this.target.timeoutMs, this.target);
