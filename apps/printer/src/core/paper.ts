@@ -70,7 +70,15 @@ export function resolvePrintableDots(capabilities: PaperCapabilities): number | 
   }
 
   if (typeof capabilities.widthMm === "number" && capabilities.widthMm > 0) {
-    return dotsFromMm(capabilities.widthMm, capabilities.dpi ?? DEFAULT_DPI);
+    const dpi    = capabilities.dpi ?? DEFAULT_DPI;
+    const preset = Object.values(PAPER_PRESETS).find((item) => item.widthMm === capabilities.widthMm);
+
+    // 58mm/80mm는 여백을 포함한 용지 폭이므로 프리셋의 인쇄 가능 폭을 사용합니다
+    if (preset) {
+      return Math.round(preset.printableWidthDots * dpi / DEFAULT_DPI);
+    }
+
+    return dotsFromMm(capabilities.widthMm, dpi);
   }
 
   return undefined;

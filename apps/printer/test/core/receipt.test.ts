@@ -400,4 +400,44 @@ describe("createReceipt", () => {
     expect(() => createReceipt().barcode("abc", { type: "code39", fallbackText: false })).toThrow(PrinterError);
     expect(() => createReceipt().image({ width: 8, height: 1, data: [1] }, { fallbackText: false })).toThrow(PrinterError);
   });
+
+  // 전각 기호 구분선이 실제 인쇄 폭을 넘지 않는지 확인합니다
+  it.each(["─", "★", "①", "℃", "※", "가"])("fits a cp949 %s divider to the configured width", (char) => {
+    const receipt = createReceipt({ columns: 10, encoding: "cp949" }).divider(char);
+
+    expect(receipt.preview()).toBe(`${char.repeat(5)}\n`);
+    expect(receipt.encode()).toHaveLength(11);
+  });
+
+  it("pads odd columns when a divider uses double-width characters", () => {
+    const build = () => createReceipt({ columns: 11, encoding: "cp949" });
+
+    expect(build().divider("─").encode()).toHaveLength(12);
+    expect(build().divider({ char: "─", text: "AB" }).encode()).toHaveLength(12);
+    expect(build().divider({ char: "─", text: "AB", align: "right" }).preview()).toMatch(/AB\n$/u);
+  });
+
+  it("aligns cp949 symbols by their printed width", () => {
+    const build = () => createReceipt({ columns: 12, encoding: "cp949" });
+
+    expect(build().leftRight("★A", "25℃").encode()).toHaveLength(13);
+    expect(build().wrap("★★★★★★★").preview()).toBe("★★★★★★\n★\n");
+  });
+
+  it("measures double-byte encodings by their encoded glyphs", () => {
+    // cp932 반각 가타카나는 1칸, gb18030 4바이트 한글은 2칸입니다
+    expect(createReceipt({ columns: 4, encoding: "cp932" }).leftRight("ｱ", "1").preview()).toBe("ｱ  1\n");
+    expect(createReceipt({ columns: 4, encoding: "gb18030" }).leftRight("가", "1").preview()).toBe("가 1\n");
+    expect(createReceipt({ columns: 4 }).divider("─").preview()).toBe("────\n");
+  });
+
+  // 원화 기호가 물음표로 바뀌지 않고 폭 계산에도 반영되는지 확인합니다
+  it("prints the won sign in cp949 within the configured width", () => {
+    const bytes = createReceipt({ columns: 12, encoding: "cp949" })
+      .amount(1000, { currency: "KRW", label: "합계" })
+      .encode();
+
+    expect(iconv.decode(Buffer.from(bytes), "cp949")).toBe("합계 ￦1,000\n");
+    expect(bytes).toHaveLength(13);
+  });
 });

@@ -274,6 +274,8 @@ interface PaperInfo {
 | `paper`          | -       | 수동 `"58mm"`/`"80mm"` 프리셋 또는 `{ widthMm, printableWidthDots, dpi }` |
 | `columns`        | -       | `columns`를 강제하고 모든 자동 감지를 건너뜀                     |
 
+`widthMm`만 있을 때 `58`과 `80`은 용지 전체 폭으로 보고 프리셋의 인쇄 가능 폭을 사용하며, 그 외 값은 인쇄 가능 폭으로 환산합니다
+
 serial과 network 직접 연결은 시스템 너비를 읽을 수 없으므로 `paper` 또는 기본값으로 폴백합니다
 
 `resolveColumns(target, options?)`는 `columns`만 반환하는 편의 함수입니다

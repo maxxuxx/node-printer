@@ -288,6 +288,8 @@ interface PaperInfo {
 | `paper`          | -       | Manual `"58mm"`/`"80mm"` preset or `{ widthMm, printableWidthDots, dpi }` |
 | `columns`        | -       | Forces a fixed `columns` value and skips all detection           |
 
+When only `widthMm` is known, `58` and `80` are treated as full paper widths and use the preset printable width. Other values are converted as printable widths
+
 Serial and network direct connections cannot read a system width, so they fall back to `paper` or the default
 
 `resolveColumns(target, options?)` is a convenience wrapper that returns only `columns`
