@@ -1,196 +1,144 @@
-# node-printer
+<div align="center">
 
-[![npm version](https://img.shields.io/npm/v/@maxxuxx/node-printer.svg)](https://www.npmjs.com/package/@maxxuxx/node-printer)
+# 🖨️ node-printer
 
-[English](README.md)
+**Node.js와 Electron을 위한 통합 ESC/POS 출력 API**
 
-이 프로젝트는 Node.js에서 ESC/POS 영수증 프린터를 다룰 때 네트워크, 시리얼, CUPS, Windows Spooler마다 다른 라이브러리를 사용해야 하는 불편함과, Winspool 사용하기 위해 Prebuild 라이브러리의 중요성을 확인하여 시작되었습니다
+Network · Serial · Bluetooth · CUPS · Windows Spooler
 
-여러 출력 방식을 하나의 작은 API로 다루고, Windows native 모듈은 Windows OS에서만 로드되게 합니다
+[![npm version](https://img.shields.io/npm/v/@maxxuxx/node-printer?style=flat-square&logo=npm&color=CB3837)](https://www.npmjs.com/package/@maxxuxx/node-printer)
+[![npm downloads](https://img.shields.io/npm/dm/@maxxuxx/node-printer?style=flat-square&color=CB3837)](https://www.npmjs.com/package/@maxxuxx/node-printer)
+[![CI](https://img.shields.io/github/actions/workflow/status/maxxuxx/node-printer/ci.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI)](https://github.com/maxxuxx/node-printer/actions/workflows/ci.yml)
+[![License](https://img.shields.io/npm/l/@maxxuxx/node-printer?style=flat-square&color=blue)](LICENSE)
 
-## 사용 스택
+[빠른 시작](#-빠른-시작) · [연결 방식](#-연결-방식) · [플랫폼](#-플랫폼) · [API 문서](docs/api.kr.md) · [English](README.md)
 
-[![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A520-339933?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
-[![pnpm](https://img.shields.io/badge/pnpm-11.1.1-F69220?style=flat-square&logo=pnpm&logoColor=white)](https://pnpm.io/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![tsup](https://img.shields.io/badge/tsup-8-FF6B00?style=flat-square)](https://tsup.egoist.dev/)
-[![Vitest](https://img.shields.io/badge/Vitest-4-729B1B?style=flat-square&logo=vitest&logoColor=white)](https://vitest.dev/)  
-[![ESLint](https://img.shields.io/badge/ESLint-10-4B32C3?style=flat-square&logo=eslint&logoColor=white)](https://eslint.org/)
-[![Vite](https://img.shields.io/badge/Vite-8-646CFF?style=flat-square&logo=vite&logoColor=white)](https://vitejs.dev/)
-[![Svelte](https://img.shields.io/badge/Svelte-5-FF3E00?style=flat-square&logo=svelte&logoColor=white)](https://svelte.dev/)
-[![N-API](https://img.shields.io/badge/N--API%20%28winspool%29-C%2B%2B17-0078D4?style=flat-square&logo=windows&logoColor=white)](https://nodejs.org/api/n-api.html)
+</div>
 
-## 설치
+## ✨ 주요 기능
 
-대부분의 사용자는 통합 패키지를 설치하면 됩니다
+- 🔌 **하나의 API** — 코드는 그대로 두고 target만 바꿔 프린터 전환
+- 📦 **네이티브 prebuild 포함** — 설치할 때 컴파일러 불필요
+- 🧾 **영수증 빌더** — 품목, 합계, 표, QR, 바코드, 이미지, 금전함
+- 🌏 **한중일 문자 폭 계산** — `cp949`, `cp932`, `gb18030` 등에서도 열 정렬 유지
+- 🩺 **상태와 용지 폭 조회** — 프린터 상태를 읽고 용지에 맞는 columns 계산
+- 🛡️ **안전한 전송** — 프린터별 대기열, 타임아웃, 출력 취소, 오류 코드
+- 🟦 **TypeScript** — ESM과 CommonJS 타입 포함
+
+## 🚀 빠른 시작
 
 ```bash
 npm install @maxxuxx/node-printer
 ```
 
-## 플랫폼 지원
-
-
-| 플랫폼             | Network | Serial | CUPS  | Winspool |
-| --------------- | ------- | ------ | ----- | -------- |
-| Windows ia32    | ✅ 지원    | ✅ 지원   | ❌ 미지원 | ✅ 지원     |
-| Windows x64     | ✅ 지원    | ✅ 지원   | ❌ 미지원 | ✅ 지원     |
-| Windows arm64   | ✅ 지원    | ✅ 지원   | ❌ 미지원 | ✅ 지원     |
-| macOS x64/arm64 | ✅ 지원    | ✅ 지원   | ✅ 지원  | ❌ 미지원    |
-| Linux x64/arm64 | ✅ 지원    | ✅ 지원   | ✅ 지원  | ❌ 미지원    |
-
-
-## 연결 방식
-
-
-| 방식              | 지원                | 설명                                            |
-| --------------- | ----------------- | --------------------------------------------- |
-| TCP(네트워크)       | ✅ 지원              | Windows, macOS, Linux에서 사용 가능                 |
-| Serial          | ✅ 지원              | serialport 기반 COM 또는 tty 장치 출력                  |
-| CUPS            | ✅ 지원              | macOS, Linux에서 `lp` / `lpr` / `lpstat` 계열로 출력 |
-| Windows Spooler | ✅ 지원 (Windows 전용) | Windows에서 번들된 N-API prebuild로 동작              |
-
-
-## 영수증 인코딩
-
-한글 영수증은 보통 `cp949`를 사용합니다
-
-```ts
-const receipt = createReceipt({ encoding: "cp949" }).text("테스트 출력").encode();
-```
-
-지원 인코딩, 주 사용 국가, ESC/POS code page 참고는 [인코딩 문서](docs/encoding.kr.md)를 확인합니다
-
-## 빠른 시작
-
 ```ts
 import { createReceipt, print } from "@maxxuxx/node-printer";
 
-const receipt = createReceipt({ encoding: "cp949" })
+const receipt = createReceipt({ paper: "58mm", encoding: "cp949" })
   .initialize()
-  .text("테스트 출력")
+  .title("HARU COFFEE", { bold: true })
   .divider()
-  .text("NETWORK OK")
+  .items([
+    { name: "아메리카노", quantity: 2, amount: 9000 },
+    { name: "Cheesecake", quantity: 1, amount: 6500 }
+  ])
+  .divider()
+  .totals([{ label: "TOTAL", amount: 15500, bold: true }])
+  .qr("https://example.com/orders/1024")
   .feed(3)
   .cut()
   .encode();
 
-await print({
-  type: "network",
-  host: "192.168.0.50",
-  port: 9100
-}, receipt);
+await print({ type: "network", host: "192.168.0.50" }, receipt);
 ```
-
-`type`만 바꾸면 다른 출력 방식을 사용할 수 있습니다
-
-```ts
-await print({ type: "serial", path: "COM3", baudRate: 9600 }, receipt);
-await print({ type: "cups", printerName: "Receipt" }, receipt);
-await print({ type: "winspool", printerName: "Receipt" }, receipt);
-```
-
-조회 가능한 transport는 프린터 목록을 가져올 수 있습니다
-
-```ts
-import { listPrinters } from "@maxxuxx/node-printer";
-
-const serialPorts = await listPrinters("serial");
-const usbPrinters = await listPrinters("usb");
-const networkPrinters = await listPrinters("network");
-```
-
-선택한 target에서 프린터 상태를 확인하고 영수증 폭을 계산할 수 있습니다
-
-```ts
-import { createReceipt, getPaperInfo, getStatus } from "@maxxuxx/node-printer";
-
-const target = { type: "winspool", printerName: "Receipt" } as const;
-const status = await getStatus(target);
-const paperInfo = await getPaperInfo(target);
-
-const receipt = createReceipt({ columns: paperInfo.columns, encoding: "cp949" })
-  .text(status.online === false ? "PRINTER OFFLINE" : "READY")
-  .cut()
-  .encode();
-```
-
-직접 연결 serial이나 network 프린터처럼 드라이버 너비를 읽을 수 없을 때는 `createReceipt({ paper: "80mm" })`를 사용합니다
-
-## Prebuild
-
-Windows Spooler 패키지는 bundled N-API prebuild를 포함합니다
 
 ```text
-apps/printer/prebuilds/
-  win32-x64/
-  win32-ia32/
-  win32-arm64/
+          HARU COFFEE
+--------------------------------
+아메리카노 x2              9,000
+Cheesecake x1              6,500
+--------------------------------
+TOTAL                     15,500
+            [ QR ]
 ```
 
-일반적으로 라이브러리에 포함 된 prebuild를 그대로 사용하면 되고, native artifact를 검증하거나 갱신해야 하는 경우에는 이 저장소에서 직접 빌드할 수 있습니다
+## 🔌 연결 방식
 
+| 연결 방식       | Target                                                 |
+| --------------- | ------------------------------------------------------ |
+| 네트워크 (TCP)  | `{ type: "network", host: "192.168.0.50", port: 9100 }` |
+| 시리얼          | `{ type: "serial", path: "COM3", baudRate: 9600 }`      |
+| OS 프린터 큐    | `{ type: "system", printerName: "Receipt" }`            |
+| Windows Spooler | `{ type: "winspool", printerName: "Receipt" }`          |
+| CUPS            | `{ type: "cups", printerName: "Receipt" }`              |
+| Bluetooth SPP   | `{ type: "bluetooth", mode: "spp", path: "COM5" }`      |
 
-| 방식                         | 상태      | 사용 시점                  |
-| -------------------------- | ------- | ---------------------- |
-| bundled winspool prebuild  | ✅ 권장    | 앱 설치와 일반 패키지 사용        |
-| repository 직접 빌드           | ✅ 가능    | native 검증과 prebuild 갱신 |
-| npm install 중 source build | ❌ 현재 불가 | 추후 추가 예정               |
+`system`은 현재 OS에 맞춰 Windows Spooler 또는 CUPS를 선택합니다. Bluetooth LE는 앱에서 어댑터를 직접 제공해야 합니다
 
+```ts
+import { getPaperInfo, getStatus, listPrinters } from "@maxxuxx/node-printer";
 
-winspool prebuild를 수동으로 갱신하려면 Visual Studio C++ Build Tools와 Windows SDK가 설치된 Windows PowerShell을 사용합니다
+const target = { type: "system", printerName: "Receipt" } as const;
 
-```powershell
-corepack pnpm --filter @maxxuxx/node-printer build
-corepack pnpm --filter @maxxuxx/node-printer prebuild:all
-corepack pnpm --filter @maxxuxx/node-printer pack:check
+const printers    = await listPrinters("system");
+const status      = await getStatus(target);    // online, paperOut, coverOpen, ...
+const { columns } = await getPaperInfo(target); // createReceipt({ columns })에 전달
 ```
 
-Build Tools를 새로 설치해야 한다면 다음 명령을 사용할 수 있습니다
+## 💻 플랫폼
+
+| OS                       | Network | Serial | CUPS | Windows Spooler |
+| ------------------------ | :-----: | :----: | :--: | :-------------: |
+| Windows x64, ia32, arm64 |   ✅    |   ✅   |  —   |       ✅        |
+| macOS x64, arm64         |   ✅    |   ✅   |  ✅  |        —        |
+| Linux x64, arm64         |   ✅    |   ✅   |  ✅  |        —        |
+| Android arm, arm64       |   ⚠️    |   ⚠️   |  —   |        —        |
+
+⚠️ 실험적 지원이며 런타임과 장치 권한에 따라 다릅니다
+
+**Node.js 20 이상**이 필요합니다. Electron에서는 renderer가 아닌 main process에서 호출합니다
+
+## 🛠️ 기술 스택
+
+| 영역         | 스택 |
+| ------------ | ----- |
+| 라이브러리   | ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white) ![Node.js](https://img.shields.io/badge/Node.js-5FA04E?style=flat-square&logo=nodedotjs&logoColor=white) ![iconv-lite](https://img.shields.io/badge/iconv--lite-555555?style=flat-square) |
+| 네이티브     | ![C++17](https://img.shields.io/badge/C++17-00599C?style=flat-square&logo=cplusplus&logoColor=white) ![Node-API](https://img.shields.io/badge/Node--API-5FA04E?style=flat-square&logo=nodedotjs&logoColor=white) ![SerialPort](https://img.shields.io/badge/SerialPort-555555?style=flat-square) |
+| 빌드/테스트  | ![pnpm](https://img.shields.io/badge/pnpm-F69220?style=flat-square&logo=pnpm&logoColor=white) ![tsup](https://img.shields.io/badge/tsup-FF6B00?style=flat-square) ![Vitest](https://img.shields.io/badge/Vitest-6E9F18?style=flat-square&logo=vitest&logoColor=white) ![ESLint](https://img.shields.io/badge/ESLint-4B32C3?style=flat-square&logo=eslint&logoColor=white) ![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-2088FF?style=flat-square&logo=githubactions&logoColor=white) |
+| 테스트 UI    | ![Svelte](https://img.shields.io/badge/Svelte-FF3E00?style=flat-square&logo=svelte&logoColor=white) ![Vite](https://img.shields.io/badge/Vite-646CFF?style=flat-square&logo=vite&logoColor=white) |
+
+## 📚 문서
+
+- [API 사용 문서](docs/api.kr.md) — target, 영수증 빌더, 프린터 저장, 출력 취소, 오류 코드
+- [인코딩 문서](docs/encoding.kr.md) — 지원 인코딩과 ESC/POS code page
+
+## 🧑‍💻 개발
+
+```bash
+corepack enable
+pnpm install
+pnpm lint && pnpm typecheck && pnpm test
+pnpm build
+pnpm test-server   # 프린터 테스트 UI: http://localhost:3007
+```
+
+<details>
+<summary>Windows Spooler prebuild 다시 빌드하기</summary>
+
+Visual Studio C++ Build Tools와 Windows SDK가 설치된 Windows에서 실행합니다
 
 ```powershell
 winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --override "--wait --passive --norestart --add Microsoft.VisualStudio.Workload.VCTools --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 --add Microsoft.VisualStudio.Component.VC.Tools.ARM64 --add Microsoft.VisualStudio.Component.Windows11SDK.26100 --includeRecommended"
+
+pnpm --filter @maxxuxx/node-printer build
+pnpm --filter @maxxuxx/node-printer prebuild:all
+pnpm --filter @maxxuxx/node-printer pack:check
 ```
 
-## 로컬 개발
+</details>
 
-Node.js 20 이상을 사용합니다
+버그 제보와 수정, 실제 프린터 테스트 기록은 [Issues](https://github.com/maxxuxx/node-printer/issues)에서 환영합니다
 
-```powershell
-corepack enable
-corepack pnpm install
-corepack pnpm lint
-corepack pnpm typecheck
-corepack pnpm test
-corepack pnpm build
-```
+## 📄 라이선스
 
-개별 workspace package 안에서 `npm install`을 실행하지 않습니다
-
-이 저장소는 `workspace:*` 의존성을 사용하므로 설치는 root 경로에서 실행해야 합니다
-
-## 테스트 서버
-
-저장소에는 로컬 프린터 테스트 UI가 포함되어 있습니다
-
-```powershell
-corepack pnpm build
-corepack pnpm test-server
-```
-
-`http://localhost:3007`에 접속하여 각 라이브러리를 테스트 해볼 수 있습니다
-
-## 추가 문서
-
-- [API 사용 문서](docs/api.kr.md)
-- [인코딩 문서](docs/encoding.kr.md)
-
-## Contributors 환영
-
-버그 수정, 문서 개선, 플랫폼 검증, 프린터 테스트 기록 기여를 환영합니다
-
-실제 ESC/POS 프린터는 제조사, 펌웨어, 연결 방식에 따라 차이가 커서 하드웨어 검증 기록이 특히 도움이 됩니다
-
-## License
-
-MIT
+[MIT](LICENSE)
