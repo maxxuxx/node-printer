@@ -252,7 +252,7 @@ Each boolean is left `undefined` when the source cannot report that field, so `u
 | target              | source     | Behavior                                                       |
 | ------------------- | ---------- | -------------------------------------------------------------- |
 | `serial`/`network`  | `"escpos"` | Sends `DLE EOT 1~4` and decodes the response bytes             |
-| `winspool`          | `"winspool"` | Decodes the Windows Spooler `PRINTER_STATUS` bit flags       |
+| `winspool`          | `"winspool"` | Decodes the Windows Spooler `PRINTER_STATUS` bits and the work-offline attribute |
 | `cups`              | `"cups"`   | Parses `lpstat -l -p` state text and `printer-state-reasons`   |
 
 Serial and network status requires a printer that supports ESC/POS real-time status, and throws a timeout error when there is no response

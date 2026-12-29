@@ -236,7 +236,7 @@ interface PrinterStatus {
 | target              | source       | 동작                                                          |
 | ------------------- | ------------ | ------------------------------------------------------------- |
 | `serial`/`network`  | `"escpos"`   | `DLE EOT 1~4`를 보내고 응답 바이트를 디코딩                    |
-| `winspool`          | `"winspool"` | Windows Spooler `PRINTER_STATUS` 비트 플래그 디코딩           |
+| `winspool`          | `"winspool"` | Windows Spooler `PRINTER_STATUS` 비트와 오프라인 속성 디코딩  |
 | `cups`              | `"cups"`     | `lpstat -l -p` 상태 문구와 `printer-state-reasons` 파싱       |
 
 serial과 network 상태 조회는 ESC/POS 실시간 상태를 지원하는 프린터가 필요하며, 응답이 없으면 timeout 오류를 던집니다

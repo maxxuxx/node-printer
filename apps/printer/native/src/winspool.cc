@@ -302,6 +302,7 @@ napi_value CreatePrinterInfo(napi_env env, const PRINTER_INFO_2W& info) {
 
   SetProperty(env, object, "name", CreateWideString(env, info.pPrinterName));
   SetProperty(env, object, "status", CreateUint32(env, info.Status));
+  SetProperty(env, object, "attributes", CreateUint32(env, info.Attributes));
 
   // 선택 필드는 Win32 값이 있을 때만 노출함
   if (info.pDriverName) {

@@ -17,22 +17,30 @@ const PRINTER_STATUS_OUT_OF_MEMORY     = 0x00200000;
 const PRINTER_STATUS_DOOR_OPEN         = 0x00400000;
 const PRINTER_STATUS_USER_INTERVENTION = 0x00100000;
 
+// 연결이 끊긴 USB 프린터는 status가 0이어도 이 속성으로만 오프라인이 표시됩니다
+const PRINTER_ATTRIBUTE_WORK_OFFLINE = 0x00000400;
+
 // Status query
 
 // OS 스풀러가 보고한 status 비트를 정규화된 상태로 디코딩합니다 (ESC/POS 불필요)
-export function decodeWinspoolStatus(status: number): Omit<PrinterStatus, "target" | "source"> {
+export function decodeWinspoolStatus(
+  status: number,
+  attributes?: number
+): Omit<PrinterStatus, "target" | "source"> {
   const hasErrorFlag =
     (status & (PRINTER_STATUS_ERROR | PRINTER_STATUS_PAPER_PROBLEM | PRINTER_STATUS_OUT_OF_MEMORY | PRINTER_STATUS_USER_INTERVENTION)) !== 0;
 
+  const workOffline = ((attributes ?? 0) & PRINTER_ATTRIBUTE_WORK_OFFLINE) !== 0;
+
   return {
-    online   : (status & PRINTER_STATUS_OFFLINE) === 0,
+    online   : (status & PRINTER_STATUS_OFFLINE) === 0 && !workOffline,
     paperOut : (status & PRINTER_STATUS_PAPER_OUT) !== 0,
     paperJam : (status & PRINTER_STATUS_PAPER_JAM) !== 0,
     coverOpen: (status & PRINTER_STATUS_DOOR_OPEN) !== 0,
     paused   : (status & PRINTER_STATUS_PAUSED) !== 0,
     busy     : (status & (PRINTER_STATUS_BUSY | PRINTER_STATUS_PRINTING)) !== 0,
     error    : hasErrorFlag,
-    raw      : { status }
+    raw      : attributes === undefined ? { status } : { status, attributes }
   };
 }
 
@@ -54,6 +62,6 @@ export async function getWinspoolStatus(
   return {
     target,
     source: "winspool",
-    ...decodeWinspoolStatus(printer.status ?? 0)
+    ...decodeWinspoolStatus(printer.status ?? 0, printer.attributes)
   };
 }

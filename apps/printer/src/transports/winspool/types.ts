@@ -4,6 +4,7 @@ export interface WinspoolPrinterInfo {
   name       : string;
   isDefault  : boolean;
   status    ?: number;
+  attributes?: number;
   driverName?: string;
   portName  ?: string;
 }
@@ -11,6 +12,7 @@ export interface WinspoolPrinterInfo {
 export interface WinspoolNativePrinterInfo {
   name       : string;
   status    ?: number;
+  attributes?: number;
   driverName?: string;
   portName  ?: string;
 }

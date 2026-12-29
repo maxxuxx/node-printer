@@ -53,6 +53,14 @@ describe("Winspool 상태 비트 디코딩", () => {
     expect(status.online).toBe(true);
     expect(status.error).toBe(false);
   });
+
+  it("status가 0이어도 WORK_OFFLINE 속성이면 오프라인으로 본다", () => {
+    expect(decodeWinspoolStatus(0, 0x0400 | 0x0040)).toMatchObject({
+      online: false,
+      raw   : { status: 0, attributes: 0x0440 }
+    });
+    expect(decodeWinspoolStatus(0, 0x0040).online).toBe(true);
+  });
 });
 
 describe("용지 너비 → columns 계산", () => {
