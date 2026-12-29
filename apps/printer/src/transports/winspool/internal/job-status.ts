@@ -8,6 +8,7 @@ import type {
   WinspoolJobState,
   WinspoolJobStatus
 } from "../types.js";
+import { callWinspool } from "./errors.js";
 
 const JOB_STATUS_PAUSED            = 0x0001;
 const JOB_STATUS_ERROR             = 0x0002;
@@ -39,14 +40,16 @@ export async function getWinspoolJobStatus(
     });
   }
 
-  if (!resolvedBinding.getJobInfo) {
+  const { getJobInfo } = resolvedBinding;
+
+  if (!getJobInfo) {
     throw new PrinterError({
       code   : "ERR_NATIVE_MODULE_UNAVAILABLE",
       message: "Winspool prebuild does not support getJobInfo. Rebuild the native prebuild."
     });
   }
 
-  const info = await resolvedBinding.getJobInfo(target.printerName, jobId);
+  const info = await callWinspool(() => getJobInfo.call(resolvedBinding, target.printerName, jobId));
 
   return info
     ? { jobId, state: decodeWinspoolJobState(info), raw: info }

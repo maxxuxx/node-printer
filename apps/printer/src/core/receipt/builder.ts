@@ -602,6 +602,13 @@ class EscPosReceiptBuilder implements ReceiptBuilder {
       return this.encoder.encode(value);
     }
 
+    if (!iconv.encodingExists(encoding)) {
+      throw new PrinterError({
+        code   : "ERR_ENCODING_FAILED",
+        message: `Receipt encoding is not supported: ${String(encoding)}`
+      });
+    }
+
     return Uint8Array.from(iconv.encode(normalizeTextForEncoding(value, encoding), encoding));
   }
 

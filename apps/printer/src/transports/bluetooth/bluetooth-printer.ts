@@ -8,6 +8,7 @@ import {
 } from "#core";
 
 import { printBluetoothBle } from "./internal/ble-transport.js";
+import { normalizeBluetoothError } from "./internal/errors.js";
 import { listBluetoothPrinters } from "./internal/resolver.js";
 import type { BluetoothPrinterDependencies } from "./types.js";
 
@@ -85,7 +86,11 @@ export async function getBluetoothStatus(
   }
 
   if (dependencies.ble?.getStatus) {
-    return dependencies.ble.getStatus(target);
+    try {
+      return await dependencies.ble.getStatus(target);
+    } catch (error) {
+      throw normalizeBluetoothError(error, "status");
+    }
   }
 
   throw new PrinterError({

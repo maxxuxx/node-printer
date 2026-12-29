@@ -107,6 +107,13 @@ async function querySystemCapabilities(
   target: PrinterTarget,
   options: PaperInfoOptions
 ): Promise<PaperCapabilities | undefined> {
+  if (!target?.type) {
+    throw new PrinterError({
+      code   : "ERR_INVALID_TARGET",
+      message: "Printer target type is invalid"
+    });
+  }
+
   if (target.type === "winspool") {
     // Windows가 아니면 winspool 너비 조회 실패를 명시 오류로 전달합니다
     if (process.platform !== "win32") {

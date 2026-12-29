@@ -1,6 +1,6 @@
 import { PrinterError } from "#core";
 
-export type SerialOperation = "open" | "write" | "drain" | "close" | "read";
+export type SerialOperation = "open" | "write" | "drain" | "close" | "read" | "list";
 
 // Error normalization
 
@@ -26,7 +26,7 @@ export function normalizeSerialError(
 }
 
 function toSerialErrorCode(operation: SerialOperation): PrinterError["code"] {
-  if (operation === "open") {
+  if (operation === "open" || operation === "list") {
     return "ERR_SERIAL_OPEN_FAILED";
   }
 

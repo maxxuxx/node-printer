@@ -4,8 +4,9 @@ import {
   type PrintResult
 } from "#core";
 
-import type { BluetoothBleAdapter } from "../types.js";
+import type { BluetoothBleAdapter, BluetoothBleConnection } from "../types.js";
 import { bluetoothChunks } from "./chunks.js";
+import { normalizeBluetoothError } from "./errors.js";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 
@@ -23,8 +24,9 @@ export async function printBluetoothBle(
 
   const startedAt  = Date.now();
   const timeoutMs  = target.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const connection = await withTimeout(adapter.connect(target), timeoutMs, "connect");
+  const connection = await connect(adapter, target, timeoutMs);
   let written      = 0;
+  let operation    : "write" | "drain" = "write";
 
   try {
     for (const chunk of bluetoothChunks(data, target.chunkSize, connection.maxWriteSize)) {
@@ -37,6 +39,7 @@ export async function printBluetoothBle(
     }
 
     if (connection.drain) {
+      operation = "drain";
       await withTimeout(connection.drain(), timeoutMs, "drain");
     }
 
@@ -50,8 +53,22 @@ export async function printBluetoothBle(
         confirmedBy: "bluetooth-write"
       }
     };
+  } catch (error) {
+    throw normalizeBluetoothError(error, operation, written);
   } finally {
     await connection.close().catch(() => undefined);
+  }
+}
+
+async function connect(
+  adapter: BluetoothBleAdapter,
+  target: BluetoothBlePrinterTarget,
+  timeoutMs: number
+): Promise<BluetoothBleConnection> {
+  try {
+    return await withTimeout(adapter.connect(target), timeoutMs, "connect");
+  } catch (error) {
+    throw normalizeBluetoothError(error, "connect");
   }
 }
 

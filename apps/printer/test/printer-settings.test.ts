@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -205,6 +205,48 @@ describe("printer settings", () => {
       code   : "ERR_PRINTER_NOT_FOUND",
       message: "Saved printer was not found: missing"
     });
+  });
+
+  it("keeps every printer when settings change concurrently", async () => {
+    const { printer } = await loadConfiguredPrinterModule();
+    const input = (name: string) => ({
+      name,
+      type   : "network" as const,
+      host   : "192.168.0.50",
+      receipt: { encoding: "cp949" as const, columns: 42 }
+    });
+    const first  = await printer.savePrinter(input("first"));
+    const second = await printer.savePrinter(input("second"));
+
+    const saves  = Array.from({ length: 10 }, (_, index) => printer.savePrinter(input(`new-${index}`)));
+    const failed = printer.updatePrinter("missing", input("missing")).catch((error: unknown) => error);
+    const update = printer.updatePrinter(first.id, input("renamed"));
+    const remove = printer.removeSavedPrinter(second.id);
+    const listed = printer.listSavedPrinters();
+
+    await Promise.all([...saves, update, remove]);
+    expect(await failed).toMatchObject({ code: "ERR_PRINTER_NOT_FOUND" });
+    expect((await listed).map((item) => item.name)).toEqual([
+      "renamed",
+      ...Array.from({ length: 10 }, (_, index) => `new-${index}`)
+    ]);
+  });
+
+  it("reports a broken settings file without overwriting it", async () => {
+    const { filePath, printer } = await loadConfiguredPrinterModule();
+
+    await writeFile(filePath, "{broken", "utf8");
+
+    const error: unknown = await printer.savePrinter({
+      name   : "Kitchen",
+      type   : "network",
+      host   : "192.168.0.50",
+      receipt: { encoding: "cp949", columns: 42 }
+    }).catch((caught: unknown) => caught);
+
+    expect(printer.isPrinterError(error)).toBe(true);
+    expect(error).toMatchObject({ code: "ERR_PRINTER_SETTINGS_FILE_FAILED" });
+    await expect(readFile(filePath, "utf8")).resolves.toBe("{broken");
   });
 });
 

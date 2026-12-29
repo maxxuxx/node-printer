@@ -653,6 +653,8 @@ try {
 }
 ```
 
+native 모듈, adapter, 파일 시스템의 원본 오류는 `error.cause`에 보관됩니다. 예를 들어 Winspool 오류는 `error.cause.win32Code`와 `error.cause.operation`을 확인할 수 있습니다. `error.partial`이 `true`이면 데이터가 이미 전송되었을 수 있으므로 다시 출력하기 전에 용지를 확인합니다
+
 주요 오류 코드는 다음과 같습니다
 
 | code                                  | 의미                                     |
@@ -677,6 +679,7 @@ try {
 | `ERR_NATIVE_MODULE_UNAVAILABLE`       | native prebuild를 불러올 수 없음         |
 | `ERR_PRINTER_SETTINGS_NOT_CONFIGURED` | 저장 설정 파일 경로가 설정되지 않음      |
 | `ERR_INVALID_PRINTER_SETTINGS`        | 저장 프린터 입력값이 잘못됨              |
+| `ERR_PRINTER_SETTINGS_FILE_FAILED`    | 저장 설정 파일을 읽거나 쓰지 못함        |
 
 ## 타입 import 예시
 

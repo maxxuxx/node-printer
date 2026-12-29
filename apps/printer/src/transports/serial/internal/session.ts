@@ -138,12 +138,20 @@ export class SerialSession {
     this.port = undefined;
   }
 
+  private createPort(): SerialPortConnection {
+    try {
+      return new this.SerialPort(toSerialOpenOptions(this.target));
+    } catch (error) {
+      throw normalizeSerialError(error, "open");
+    }
+  }
+
   private async open(): Promise<SerialPortConnection> {
     if (this.port?.isOpen) {
       return this.port;
     }
 
-    const port = new this.SerialPort(toSerialOpenOptions(this.target));
+    const port = this.createPort();
     let abandoned = false;
 
     // open callback이 timeout 이후에 도착하면 늦게 열린 포트를 정리합니다.

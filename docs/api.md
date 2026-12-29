@@ -682,6 +682,8 @@ try {
 }
 ```
 
+`error.cause` keeps the original error from native modules, adapters, and the file system. For example, Winspool errors expose `error.cause.win32Code` and `error.cause.operation`. When `error.partial` is `true`, some or all of the data may already have been sent, so check the paper before printing again
+
 Main error codes are listed below
 
 | code                                  | Meaning                                           |
@@ -706,6 +708,7 @@ Main error codes are listed below
 | `ERR_NATIVE_MODULE_UNAVAILABLE`       | Native prebuild could not be loaded               |
 | `ERR_PRINTER_SETTINGS_NOT_CONFIGURED` | Saved settings file path is not configured        |
 | `ERR_INVALID_PRINTER_SETTINGS`        | Saved printer input is invalid                    |
+| `ERR_PRINTER_SETTINGS_FILE_FAILED`    | Saved settings file could not be read or written  |
 
 ## Type import example
 

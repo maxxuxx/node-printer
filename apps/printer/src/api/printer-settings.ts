@@ -102,52 +102,71 @@ export function configurePrinterSettings(config: PrinterSettingsConfig): void {
 
 // Saved printers
 
-export async function savePrinter(input: SavePrinterInput): Promise<SavedPrinter> {
-  const settings = await readSettingsFile();
-  const saved    = createSavedPrinter(randomUUID(), input);
+export function savePrinter(input: SavePrinterInput): Promise<SavedPrinter> {
+  return enqueueSettingsOperation(async () => {
+    const settings = await readSettingsFile();
+    const saved    = createSavedPrinter(randomUUID(), input);
 
-  settings.printers.push(saved);
-  await writeSettingsFile(settings);
+    settings.printers.push(saved);
+    await writeSettingsFile(settings);
 
-  return saved;
+    return saved;
+  });
 }
 
-export async function updatePrinter(id: string, input: SavePrinterInput): Promise<SavedPrinter> {
-  const settings     = await readSettingsFile();
-  const printerIndex = settings.printers.findIndex((printer) => printer.id === id);
+export function updatePrinter(id: string, input: SavePrinterInput): Promise<SavedPrinter> {
+  return enqueueSettingsOperation(async () => {
+    const settings     = await readSettingsFile();
+    const printerIndex = settings.printers.findIndex((printer) => printer.id === id);
 
-  if (printerIndex === -1) {
-    throw new PrinterError({
-      code   : "ERR_PRINTER_NOT_FOUND",
-      message: `Saved printer was not found: ${id}`
-    });
-  }
+    if (printerIndex === -1) {
+      throw new PrinterError({
+        code   : "ERR_PRINTER_NOT_FOUND",
+        message: `Saved printer was not found: ${id}`
+      });
+    }
 
-  const saved = createSavedPrinter(id, input);
+    const saved = createSavedPrinter(id, input);
 
-  settings.printers[printerIndex] = saved;
-  await writeSettingsFile(settings);
+    settings.printers[printerIndex] = saved;
+    await writeSettingsFile(settings);
 
-  return saved;
+    return saved;
+  });
 }
 
 export async function listSavedPrinters(): Promise<SavedPrinter[]> {
-  return (await readSettingsFile()).printers;
+  return (await enqueueSettingsOperation(readSettingsFile)).printers;
 }
 
 export async function getSavedPrinter(id: string): Promise<SavedPrinter | undefined> {
-  return (await readSettingsFile()).printers.find((printer) => printer.id === id);
+  return (await listSavedPrinters()).find((printer) => printer.id === id);
 }
 
-export async function removeSavedPrinter(id: string): Promise<void> {
-  const settings = await readSettingsFile();
+export function removeSavedPrinter(id: string): Promise<void> {
+  return enqueueSettingsOperation(async () => {
+    const settings = await readSettingsFile();
 
-  settings.printers = settings.printers.filter((printer) => printer.id !== id);
-  await writeSettingsFile(settings);
+    settings.printers = settings.printers.filter((printer) => printer.id !== id);
+    await writeSettingsFile(settings);
+  });
 }
 
-export async function clearSavedPrinters(): Promise<void> {
-  await writeSettingsFile({ printers: [] });
+export function clearSavedPrinters(): Promise<void> {
+  return enqueueSettingsOperation(() => writeSettingsFile({ printers: [] }));
+}
+
+// Settings queue
+
+let settingsQueue: Promise<unknown> = Promise.resolve();
+
+// 읽기와 쓰기를 순서대로 실행해 동시 저장으로 설정이 사라지거나 쓰는 중인 파일을 읽지 않게 합니다
+function enqueueSettingsOperation<T>(run: () => Promise<T>): Promise<T> {
+  const operation = settingsQueue.then(run);
+
+  settingsQueue = operation.catch(() => undefined);
+
+  return operation;
 }
 
 // File storage
@@ -166,15 +185,31 @@ async function readSettingsFile(): Promise<PrinterSettingsFile> {
       return { printers: [] };
     }
 
-    throw error;
+    throw createSettingsFileError("read", filePath, error);
   }
 }
 
 async function writeSettingsFile(settings: PrinterSettingsFile): Promise<void> {
   const filePath = getSettingsFilePath();
 
-  await mkdir(dirname(filePath), { recursive: true });
-  await writeFile(filePath, `${JSON.stringify(settings, null, 2)}\n`, "utf8");
+  try {
+    await mkdir(dirname(filePath), { recursive: true });
+    await writeFile(filePath, `${JSON.stringify(settings, null, 2)}\n`, "utf8");
+  } catch (error) {
+    throw createSettingsFileError("written", filePath, error);
+  }
+}
+
+function createSettingsFileError(
+  operation: "read" | "written",
+  filePath: string,
+  cause: unknown
+): PrinterError {
+  return new PrinterError({
+    code   : "ERR_PRINTER_SETTINGS_FILE_FAILED",
+    message: `Printer settings file could not be ${operation}: ${filePath}`,
+    cause
+  });
 }
 
 function getSettingsFilePath(): string {
@@ -320,7 +355,7 @@ function normalizeReceiptProfile(receipt: ReceiptProfile): ReceiptProfile {
 }
 
 function normalizeText(value: string, name: string): string {
-  const text = value.trim();
+  const text = typeof value === "string" ? value.trim() : "";
 
   if (!text) {
     throwInvalidSettings(`${name} is required`);
