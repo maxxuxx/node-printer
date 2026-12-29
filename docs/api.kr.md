@@ -94,7 +94,15 @@ await print(
 );
 ```
 
-기본값은 `port: 9100`, `timeoutMs: 5000`, `chunkSize: 16384`, `retry.retries: 0`입니다
+기본값은 `port: 9100`, `timeoutMs: 3000`, `chunkSize: 16384`, `retry.retries: 3`, `deliveryMode: "write"`, `settleMs: 500`입니다
+
+전송이 끝나면 프린터가 연결을 닫을 때까지 최대 `timeoutMs` 동안 기다립니다
+
+- `ERR_DELIVERY_UNCONFIRMED`: 데이터는 모두 보냈지만 프린터가 연결을 닫지 않은 상태이며, 다시 출력하기 전에 용지를 확인해야 합니다
+- 연결을 닫지 않는 프린터는 `deliveryMode: "status"`를 사용하면 정상 상태 응답을 받은 뒤 `timeoutMs`까지 기다리고 성공 처리합니다
+- `ERR_PRINTER_NOT_READY`: `status` 모드에서 용지 없음, 커버 열림, 오프라인, 장치 오류가 확인된 상태이며 `error.cause`에 상세 상태가 있습니다
+
+두 오류 모두 `partial: true`이며, 이미 받은 영수증이 나중에 출력될 수 있으므로 자동으로 재전송하지 않아야 합니다
 
 ### Serial
 
@@ -654,6 +662,8 @@ try {
 | `ERR_PRINTER_NOT_FOUND`               | 저장된 프린터 id를 찾지 못함             |
 | `ERR_CONNECTION_TIMEOUT`              | 네트워크 연결 시간 초과                  |
 | `ERR_WRITE_TIMEOUT`                   | 네트워크 쓰기 시간 초과                  |
+| `ERR_DELIVERY_UNCONFIRMED`            | 전송은 끝났지만 프린터의 연결 종료를 확인하지 못함 |
+| `ERR_PRINTER_NOT_READY`               | 프린터가 출력할 수 없는 상태를 보고함    |
 | `ERR_CONNECTION_REFUSED`              | 네트워크 연결 거부                       |
 | `ERR_HOST_NOT_FOUND`                  | host 조회 실패                           |
 | `ERR_NETWORK_UNREACHABLE`             | 네트워크 접근 불가                       |

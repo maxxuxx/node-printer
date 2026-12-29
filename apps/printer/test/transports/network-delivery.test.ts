@@ -118,13 +118,80 @@ describe("network delivery completion", () => {
     try {
       const error: unknown = await outcome;
       expect(error).toBeInstanceOf(PrinterError);
-      expect(error).toMatchObject({ partial: true, retryable: false });
+      expect(error).toMatchObject({
+        code: "ERR_DELIVERY_UNCONFIRMED",
+        partial: true,
+        retryable: false,
+        bytesWritten: 27_300
+      });
       expect(received).toBe(27_300);
       expect(server.connectionCount()).toBe(1);
     } finally {
       await printer.close();
       await server.close();
       await outcome;
+    }
+  });
+
+  it("accepts a ready status response as delivery proof when the peer never sends FIN", async () => {
+    // Unsolicited ASB and XON bytes before the reply must not be read as the status.
+    const server = await startStatusServer([0x10, 0x00, 0x00, 0x0f, 0x11, 0x12, 0x12, 0x12, 0x12]);
+    const printer = createNetworkPrinter({
+      ...target(server.port),
+      timeoutMs: 100,
+      deliveryMode: "status"
+    });
+
+    try {
+      const result = await printer.print(Buffer.alloc(27_300, 0x42));
+      expect(result).toMatchObject({ bytesWritten: 27_300, delivery: { stage: "acknowledged" } });
+      expect(server.connectionCount()).toBe(1);
+    } finally {
+      await printer.close();
+      await server.close();
+    }
+  });
+
+  it.each([
+    ["paper out", [0x1a, 0x32, 0x12, 0x7e], { paperOut: true, online: false }],
+    ["cover open", [0x1a, 0x16, 0x12, 0x12], { coverOpen: true }],
+    ["device error", [0x12, 0x12, 0x1a, 0x12], { error: true }]
+  ])("rejects a %s status without resending the receipt", async (reason, response, cause) => {
+    const server = await startStatusServer(response);
+    const printer = createNetworkPrinter({ ...target(server.port), deliveryMode: "status" });
+
+    try {
+      const error: unknown = await printer.print(Buffer.from("receipt")).catch(caught => caught);
+      expect(error).toBeInstanceOf(PrinterError);
+      expect(error).toMatchObject({
+        code: "ERR_PRINTER_NOT_READY",
+        message: expect.stringContaining(reason) as string,
+        partial: true,
+        retryable: false,
+        bytesWritten: 7,
+        cause
+      });
+      expect(server.connectionCount()).toBe(1);
+    } finally {
+      await printer.close();
+      await server.close();
+    }
+  });
+
+  it("keeps printing when the status only reports that paper is running low", async () => {
+    const server = await startStatusServer([0x12, 0x12, 0x12, 0x1e]);
+    const printer = createNetworkPrinter({
+      ...target(server.port),
+      timeoutMs: 100,
+      deliveryMode: "status"
+    });
+
+    try {
+      const result = await printer.print(Buffer.from("receipt"));
+      expect(result.delivery.stage).toBe("acknowledged");
+    } finally {
+      await printer.close();
+      await server.close();
     }
   });
 
@@ -295,6 +362,19 @@ function observeWrites(socket: net.Socket, expected: number, done: () => void) {
       written += data.byteLength;
       if (written === expected) done();
     })) as typeof socket.write;
+}
+
+// Replies once the status query (DLE EOT) arrives and never closes its side.
+function startStatusServer(response: number[]) {
+  return startServer(socket => {
+    let replied = false;
+    socket.on("data", chunk => {
+      if (!replied && Buffer.from(chunk).includes(Buffer.from([0x10, 0x04]))) {
+        replied = true;
+        socket.write(Buffer.from(response));
+      }
+    });
+  });
 }
 
 async function startServer(onConnection: (socket: net.Socket, index: number) => void) {

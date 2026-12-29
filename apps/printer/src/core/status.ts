@@ -37,6 +37,11 @@ export const ESC_POS_STATUS_QUERY: Uint8Array = Uint8Array.from([
 // 위 질의에 대해 기대하는 응답 바이트 수입니다
 export const ESC_POS_STATUS_RESPONSE_BYTES = 4;
 
+// DLE EOT 응답은 고정 비트(0xx1xx10)로 자동 상태 전송(ASB)이나 XON/XOFF와 구분합니다
+export function isEscPosStatusByte(value: number): boolean {
+  return (value & 0x93) === 0x12;
+}
+
 // DLE EOT 응답 비트필드를 정규화된 상태 필드로 해석합니다
 export function decodeEscPosStatus(bytes: Uint8Array): Omit<PrinterStatus, "target" | "source"> {
   const printerStatus = bytes[0];

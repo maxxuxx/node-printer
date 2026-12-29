@@ -36,9 +36,7 @@ export class NetworkDelivery {
         if (error) reject(error);
         else resolve();
       };
-      this.timer = setTimeout(() => this.fail(this.closedError(
-        `Network connection did not finish closing within ${this.timeoutMs}ms`
-      )), this.timeoutMs);
+      this.timer = setTimeout(() => this.fail(this.closeTimeoutError()), this.timeoutMs);
       this.ending = true;
 
       try {
@@ -86,6 +84,15 @@ export class NetworkDelivery {
   private fail(error: PrinterError): void {
     this.failure ??= error;
     this.complete?.(this.failure);
+  }
+
+  /** Separates "everything was submitted, only the peer FIN is missing" from a failed write. */
+  private closeTimeoutError(): PrinterError {
+    const message = `Network connection did not finish closing within ${this.timeoutMs}ms`;
+
+    return this.finished
+      ? new PrinterError({ code: "ERR_DELIVERY_UNCONFIRMED", message, retryable: false })
+      : this.closedError(message);
   }
 
   private closedError(message: string): PrinterError {

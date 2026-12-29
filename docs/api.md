@@ -106,8 +106,18 @@ additional delay after a successful close, not a substitute for it.
 
 An early disconnect, reset, or closing timeout rejects with `partial: true` and
 `retryable: false`, since some or all of the receipt may already have printed.
-Only connection failures before submission are automatically retried. Printers
-must support orderly TCP close in response to the client's FIN. Neither
+Only connection failures before submission are automatically retried.
+
+If all bytes were submitted but the printer never closes its side, the error code
+is `ERR_DELIVERY_UNCONFIRMED`. Check the paper before printing again. For printers
+that do not close the connection, use `deliveryMode: "status"`: a ready ESC/POS
+status reply then completes the job even without the close, after waiting up to
+`timeoutMs` for it.
+
+In `status` mode, a paper out, cover open, offline, or device error reply rejects
+with `ERR_PRINTER_NOT_READY`, and `error.cause` holds the decoded status. The
+printer may still print the received receipt after recovery, so do not resend it
+automatically. Neither
 `transmitted` nor `acknowledged` confirms physical paper completion.
 
 ### Serial
@@ -681,6 +691,8 @@ Main error codes are listed below
 | `ERR_PRINTER_NOT_FOUND`               | Saved printer id was not found                    |
 | `ERR_CONNECTION_TIMEOUT`              | Network connection timed out                      |
 | `ERR_WRITE_TIMEOUT`                   | Network write timed out                           |
+| `ERR_DELIVERY_UNCONFIRMED`            | All bytes were submitted but the printer did not close the connection |
+| `ERR_PRINTER_NOT_READY`               | Printer reported a state that prevents printing   |
 | `ERR_CONNECTION_REFUSED`              | Network connection was refused                    |
 | `ERR_HOST_NOT_FOUND`                  | Host lookup failed                                |
 | `ERR_NETWORK_UNREACHABLE`             | Network is unreachable                            |

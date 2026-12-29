@@ -2,6 +2,8 @@ import {
   ESC_POS_STATUS_QUERY,
   ESC_POS_STATUS_RESPONSE_BYTES,
   PrinterError,
+  decodeEscPosStatus,
+  isEscPosStatusByte,
   type NetworkPrinterTarget,
   type PrintResult
 } from "#core";
@@ -127,7 +129,8 @@ export class NetworkPrinterTransport {
   private collectResponse(
     socket: NetworkSocket,
     query: Uint8Array,
-    expectedBytes: number
+    expectedBytes: number,
+    accept: (value: number) => boolean = () => true
   ): Promise<Uint8Array> {
     return new Promise((resolve, reject) => {
       const chunks  : Uint8Array[] = [];
@@ -135,8 +138,10 @@ export class NetworkPrinterTransport {
       let settled   = false;
 
       const onData = (chunk: Uint8Array): void => {
-        chunks.push(chunk);
-        received += chunk.byteLength;
+        const accepted = chunk.filter(accept);
+
+        chunks.push(accepted);
+        received += accepted.byteLength;
 
         if (received >= expectedBytes) {
           finish();
@@ -203,7 +208,8 @@ export class NetworkPrinterTransport {
         const response = await this.collectResponse(
           socket,
           ESC_POS_STATUS_QUERY,
-          ESC_POS_STATUS_RESPONSE_BYTES
+          ESC_POS_STATUS_RESPONSE_BYTES,
+          isEscPosStatusByte
         );
         confirmation.throwIfFailed();
 
@@ -215,10 +221,20 @@ export class NetworkPrinterTransport {
           });
         }
 
+        assertPrinterReady(response);
         acknowledged = true;
       }
 
-      await confirmation.finish();
+      try {
+        await confirmation.finish();
+      } catch (error) {
+        // 상태 응답은 앞서 보낸 데이터를 모두 읽었다는 뜻이므로 FIN이 없어도 성공으로 봅니다
+        if (!acknowledged || !isDeliveryUnconfirmed(error)) {
+          throw error;
+        }
+
+        socket.destroy();
+      }
 
       return { bytesWritten: written, acknowledged };
     } catch (error) {
@@ -268,6 +284,30 @@ export class NetworkPrinterTransport {
 }
 
 function ignoreLateSocketError(): void {}
+
+function isDeliveryUnconfirmed(error: unknown): boolean {
+  return error instanceof PrinterError && error.code === "ERR_DELIVERY_UNCONFIRMED";
+}
+
+// 상태 응답에 출력할 수 없는 상태가 있으면 원인을 담아 오류로 전달합니다
+function assertPrinterReady(response: Uint8Array): void {
+  const status  = decodeEscPosStatus(response);
+  const reasons = [
+    status.paperOut ? "paper out" : "",
+    status.coverOpen ? "cover open" : "",
+    status.error ? "device error" : "",
+    status.online === false ? "offline" : ""
+  ].filter(Boolean);
+
+  if (reasons.length > 0) {
+    throw new PrinterError({
+      code     : "ERR_PRINTER_NOT_READY",
+      message  : `Network printer is not ready: ${reasons.join(", ")}`,
+      cause    : status,
+      retryable: false
+    });
+  }
+}
 
 // 응답 청크들을 하나의 Uint8Array로 합칩니다
 function concatChunks(chunks: Uint8Array[]): Uint8Array {
