@@ -1,4 +1,5 @@
 import type { BluetoothPrinterInfo, BluetoothPrinterDependencies } from "../types.js";
+import { normalizeBluetoothError } from "./errors.js";
 
 const BLUETOOTH_PATTERN = /(?:bluetooth|\bbth\b|rfcomm)/iu;
 
@@ -12,7 +13,7 @@ export async function listBluetoothPrinters(
   const [serialPorts, systemPrinters, blePrinters] = await Promise.all([
     listSerialPorts(dependencies.serial),
     listSystemPrinters(dependencies.system),
-    dependencies.ble?.list?.() ?? Promise.resolve([])
+    listBlePrinters(dependencies)
   ]);
 
   const spp: BluetoothPrinterInfo[] = serialPorts
@@ -37,4 +38,14 @@ export async function listBluetoothPrinters(
     }));
 
   return [...spp, ...system, ...blePrinters];
+}
+
+async function listBlePrinters(
+  dependencies: BluetoothPrinterDependencies
+): Promise<BluetoothPrinterInfo[]> {
+  try {
+    return await dependencies.ble?.list?.() ?? [];
+  } catch (error) {
+    throw normalizeBluetoothError(error, "discovery");
+  }
 }

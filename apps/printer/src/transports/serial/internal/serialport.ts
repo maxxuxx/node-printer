@@ -1,5 +1,6 @@
 import type { SerialPortConstructor, SerialPortInfo, SerialPrinterDependencies } from "../types.js";
 import { getBundledSerialPortConstructor } from "./bundled-serialport.js";
+import { normalizeSerialError } from "./errors.js";
 
 // Serialport binding resolution
 
@@ -12,9 +13,13 @@ export function resolveSerialPortConstructor(
 export async function listSerialPorts(
   dependencies: SerialPrinterDependencies = {}
 ): Promise<SerialPortInfo[]> {
-  if (dependencies.listPorts) {
-    return dependencies.listPorts();
-  }
+  try {
+    if (dependencies.listPorts) {
+      return await dependencies.listPorts();
+    }
 
-  return resolveSerialPortConstructor(dependencies).list();
+    return await resolveSerialPortConstructor(dependencies).list();
+  } catch (error) {
+    throw normalizeSerialError(error, "list");
+  }
 }

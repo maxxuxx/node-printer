@@ -94,7 +94,15 @@ await print(
 );
 ```
 
-기본값은 `port: 9100`, `timeoutMs: 5000`, `chunkSize: 16384`, `retry.retries: 0`입니다
+기본값은 `port: 9100`, `timeoutMs: 3000`, `chunkSize: 16384`, `retry.retries: 3`, `deliveryMode: "write"`, `settleMs: 500`입니다
+
+전송이 끝나면 프린터가 연결을 닫을 때까지 최대 `timeoutMs` 동안 기다립니다
+
+- `ERR_DELIVERY_UNCONFIRMED`: 데이터는 모두 보냈지만 프린터가 연결을 닫지 않은 상태이며, 다시 출력하기 전에 용지를 확인해야 합니다
+- 연결을 닫지 않는 프린터는 `deliveryMode: "status"`를 사용하면 정상 상태 응답을 받은 뒤 `timeoutMs`까지 기다리고 성공 처리합니다
+- `ERR_PRINTER_NOT_READY`: `status` 모드에서 용지 없음, 커버 열림, 오프라인, 장치 오류가 확인된 상태이며 `error.cause`에 상세 상태가 있습니다
+
+두 오류 모두 `partial: true`이며, 이미 받은 영수증이 나중에 출력될 수 있으므로 자동으로 재전송하지 않아야 합니다
 
 ### Serial
 
@@ -228,7 +236,7 @@ interface PrinterStatus {
 | target              | source       | 동작                                                          |
 | ------------------- | ------------ | ------------------------------------------------------------- |
 | `serial`/`network`  | `"escpos"`   | `DLE EOT 1~4`를 보내고 응답 바이트를 디코딩                    |
-| `winspool`          | `"winspool"` | Windows Spooler `PRINTER_STATUS` 비트 플래그 디코딩           |
+| `winspool`          | `"winspool"` | Windows Spooler `PRINTER_STATUS` 비트와 오프라인 속성 디코딩  |
 | `cups`              | `"cups"`     | `lpstat -l -p` 상태 문구와 `printer-state-reasons` 파싱       |
 
 serial과 network 상태 조회는 ESC/POS 실시간 상태를 지원하는 프린터가 필요하며, 응답이 없으면 timeout 오류를 던집니다
@@ -273,6 +281,8 @@ interface PaperInfo {
 | `font`           | `"a"`   | 도트 → columns 계산에 사용할 폰트 폭 기준                        |
 | `paper`          | -       | 수동 `"58mm"`/`"80mm"` 프리셋 또는 `{ widthMm, printableWidthDots, dpi }` |
 | `columns`        | -       | `columns`를 강제하고 모든 자동 감지를 건너뜀                     |
+
+`widthMm`만 있을 때 `58`과 `80`은 용지 전체 폭으로 보고 프리셋의 인쇄 가능 폭을 사용하며, 그 외 값은 인쇄 가능 폭으로 환산합니다
 
 serial과 network 직접 연결은 시스템 너비를 읽을 수 없으므로 `paper` 또는 기본값으로 폴백합니다
 
@@ -585,6 +595,22 @@ await savePrinter({
 | `removeSavedPrinter(id)`                 | `Promise<void>`                      | id로 삭제                    |
 | `clearSavedPrinters()`                   | `Promise<void>`                      | 전체 삭제                    |
 
+## 출력 취소
+
+`print`에 `AbortSignal`을 넘기면 대기 중이거나 전송 중인 출력을 취소할 수 있습니다
+
+```ts
+const controller = new AbortController();
+const job = print(target, receipt, { signal: controller.signal });
+
+controller.abort();
+await job; // ERR_PRINT_CANCELED
+```
+
+대기 중인 작업은 아무것도 보내지 않고 제거되며 `partial: false`로 거부됩니다. 전송이 시작된 뒤에는 연결을 닫거나 스풀러 등록을 중단하며, `partial: true`이면 일부 데이터가 이미 프린터에 도착했을 수 있습니다. 취소가 적용되기 전에 끝난 작업은 정상 완료되고, OS 스풀러에 이미 등록된 작업은 제거하지 않습니다
+
+`winspool` target은 `timeoutMs`를 지원하며 기본값은 `30000`입니다. 시간이 초과되면 아직 등록되지 않은 스풀러 작업을 중단합니다
+
 ## PrinterMethodOptions
 
 대부분의 앱 코드는 `options`를 넘기지 않아도 됩니다
@@ -643,6 +669,8 @@ try {
 }
 ```
 
+native 모듈, adapter, 파일 시스템의 원본 오류는 `error.cause`에 보관됩니다. 예를 들어 Winspool 오류는 `error.cause.win32Code`와 `error.cause.operation`을 확인할 수 있습니다. `error.partial`이 `true`이면 데이터가 이미 전송되었을 수 있으므로 다시 출력하기 전에 용지를 확인합니다
+
 주요 오류 코드는 다음과 같습니다
 
 | code                                  | 의미                                     |
@@ -651,7 +679,10 @@ try {
 | `ERR_UNSUPPORTED_PLATFORM`            | 현재 OS에서 지원하지 않는 transport 사용 |
 | `ERR_PRINTER_NOT_FOUND`               | 저장된 프린터 id를 찾지 못함             |
 | `ERR_CONNECTION_TIMEOUT`              | 네트워크 연결 시간 초과                  |
-| `ERR_WRITE_TIMEOUT`                   | 네트워크 쓰기 시간 초과                  |
+| `ERR_WRITE_TIMEOUT`                   | 네트워크, Bluetooth, Winspool 쓰기 시간 초과 |
+| `ERR_DELIVERY_UNCONFIRMED`            | 전송은 끝났지만 프린터의 연결 종료를 확인하지 못함 |
+| `ERR_PRINTER_NOT_READY`               | 프린터가 출력할 수 없는 상태를 보고함    |
+| `ERR_PRINT_CANCELED`                  | `signal`로 출력이 취소됨                 |
 | `ERR_CONNECTION_REFUSED`              | 네트워크 연결 거부                       |
 | `ERR_HOST_NOT_FOUND`                  | host 조회 실패                           |
 | `ERR_NETWORK_UNREACHABLE`             | 네트워크 접근 불가                       |
@@ -665,6 +696,7 @@ try {
 | `ERR_NATIVE_MODULE_UNAVAILABLE`       | native prebuild를 불러올 수 없음         |
 | `ERR_PRINTER_SETTINGS_NOT_CONFIGURED` | 저장 설정 파일 경로가 설정되지 않음      |
 | `ERR_INVALID_PRINTER_SETTINGS`        | 저장 프린터 입력값이 잘못됨              |
+| `ERR_PRINTER_SETTINGS_FILE_FAILED`    | 저장 설정 파일을 읽거나 쓰지 못함        |
 
 ## 타입 import 예시
 

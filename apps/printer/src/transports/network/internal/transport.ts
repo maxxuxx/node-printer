@@ -2,6 +2,11 @@ import {
   ESC_POS_STATUS_QUERY,
   ESC_POS_STATUS_RESPONSE_BYTES,
   PrinterError,
+  createCanceledError,
+  decodeEscPosStatus,
+  isEscPosStatusByte,
+  raceCancel,
+  throwIfCanceled,
   type NetworkPrinterTarget,
   type PrintResult
 } from "#core";
@@ -33,8 +38,8 @@ export class NetworkPrinterTransport {
     this.sleep            = dependencies.sleep ?? sleep;
   }
 
-  print(data: Uint8Array): Promise<PrintResult> {
-    const next = this.printQueue.then(() => this.runPrintWithRetry(data));
+  print(data: Uint8Array, signal?: AbortSignal): Promise<PrintResult> {
+    const next = this.printQueue.then(() => this.runPrintWithRetry(data, signal));
 
     this.printQueue = next.catch(() => undefined);
 
@@ -74,13 +79,15 @@ export class NetworkPrinterTransport {
     socket.destroy(error);
   }
 
-  private async runPrintWithRetry(data: Uint8Array): Promise<PrintResult> {
+  private async runPrintWithRetry(data: Uint8Array, signal?: AbortSignal): Promise<PrintResult> {
     const startedAt = Date.now();
     let attempt     = 0;
 
     while (true) {
       try {
-        const result = await this.printOnce(data);
+        throwIfCanceled(signal);
+
+        const result = await this.printOnce(data, signal);
 
         if (this.target.settleMs > 0) {
           await this.sleep(this.target.settleMs);
@@ -103,7 +110,7 @@ export class NetworkPrinterTransport {
           throw printerError;
         }
 
-        await this.sleep(getRetryDelayMs(this.target.retry, attempt));
+        await raceCancel(this.sleep(getRetryDelayMs(this.target.retry, attempt)), signal);
         attempt += 1;
       }
     }
@@ -127,7 +134,8 @@ export class NetworkPrinterTransport {
   private collectResponse(
     socket: NetworkSocket,
     query: Uint8Array,
-    expectedBytes: number
+    expectedBytes: number,
+    accept: (value: number) => boolean = () => true
   ): Promise<Uint8Array> {
     return new Promise((resolve, reject) => {
       const chunks  : Uint8Array[] = [];
@@ -135,8 +143,10 @@ export class NetworkPrinterTransport {
       let settled   = false;
 
       const onData = (chunk: Uint8Array): void => {
-        chunks.push(chunk);
-        received += chunk.byteLength;
+        const accepted = chunk.filter(accept);
+
+        chunks.push(accepted);
+        received += accepted.byteLength;
 
         if (received >= expectedBytes) {
           finish();
@@ -175,14 +185,24 @@ export class NetworkPrinterTransport {
     });
   }
 
-  private async printOnce(data: Uint8Array): Promise<{
+  private async printOnce(data: Uint8Array, signal?: AbortSignal): Promise<{
     bytesWritten: number;
     acknowledged: boolean;
   }> {
     let delivery: NetworkDelivery | undefined;
+    let activeSocket: NetworkSocket | undefined;
+    // 소켓을 닫으면 연결, 쓰기, 상태 대기, 종료 대기가 모두 취소 오류로 끝납니다
+    const onAbort = (): void => {
+      activeSocket?.destroy(createCanceledError(signal));
+    };
+
+    signal?.addEventListener("abort", onAbort, { once: true });
+
     const socket = await this.open((connectedSocket) => {
+      activeSocket = connectedSocket;
       delivery = new NetworkDelivery(connectedSocket, this.target.timeoutMs);
     }).catch((error: unknown) => {
+      signal?.removeEventListener("abort", onAbort);
       delivery?.dispose();
       throw error;
     });
@@ -203,7 +223,8 @@ export class NetworkPrinterTransport {
         const response = await this.collectResponse(
           socket,
           ESC_POS_STATUS_QUERY,
-          ESC_POS_STATUS_RESPONSE_BYTES
+          ESC_POS_STATUS_RESPONSE_BYTES,
+          isEscPosStatusByte
         );
         confirmation.throwIfFailed();
 
@@ -215,10 +236,20 @@ export class NetworkPrinterTransport {
           });
         }
 
+        assertPrinterReady(response);
         acknowledged = true;
       }
 
-      await confirmation.finish();
+      try {
+        await confirmation.finish();
+      } catch (error) {
+        // 상태 응답은 앞서 보낸 데이터를 모두 읽었다는 뜻이므로 FIN이 없어도 성공으로 봅니다
+        if (!acknowledged || !isDeliveryUnconfirmed(error)) {
+          throw error;
+        }
+
+        socket.destroy();
+      }
 
       return { bytesWritten: written, acknowledged };
     } catch (error) {
@@ -234,6 +265,7 @@ export class NetworkPrinterTransport {
         bytesWritten: written
       });
     } finally {
+      signal?.removeEventListener("abort", onAbort);
       confirmation.dispose();
       if (this.socket === socket) {
         this.socket = undefined;
@@ -268,6 +300,30 @@ export class NetworkPrinterTransport {
 }
 
 function ignoreLateSocketError(): void {}
+
+function isDeliveryUnconfirmed(error: unknown): boolean {
+  return error instanceof PrinterError && error.code === "ERR_DELIVERY_UNCONFIRMED";
+}
+
+// 상태 응답에 출력할 수 없는 상태가 있으면 원인을 담아 오류로 전달합니다
+function assertPrinterReady(response: Uint8Array): void {
+  const status  = decodeEscPosStatus(response);
+  const reasons = [
+    status.paperOut ? "paper out" : "",
+    status.coverOpen ? "cover open" : "",
+    status.error ? "device error" : "",
+    status.online === false ? "offline" : ""
+  ].filter(Boolean);
+
+  if (reasons.length > 0) {
+    throw new PrinterError({
+      code     : "ERR_PRINTER_NOT_READY",
+      message  : `Network printer is not ready: ${reasons.join(", ")}`,
+      cause    : status,
+      retryable: false
+    });
+  }
+}
 
 // 응답 청크들을 하나의 Uint8Array로 합칩니다
 function concatChunks(chunks: Uint8Array[]): Uint8Array {

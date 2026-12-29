@@ -4,6 +4,7 @@ export interface WinspoolPrinterInfo {
   name       : string;
   isDefault  : boolean;
   status    ?: number;
+  attributes?: number;
   driverName?: string;
   portName  ?: string;
 }
@@ -11,6 +12,7 @@ export interface WinspoolPrinterInfo {
 export interface WinspoolNativePrinterInfo {
   name       : string;
   status    ?: number;
+  attributes?: number;
   driverName?: string;
   portName  ?: string;
 }
@@ -19,6 +21,13 @@ export interface WinspoolPrintRawOptions {
   printerName  : string;
   data         : Uint8Array;
   documentName?: string;
+  // 0이 아닌 값을 넣으면 native worker가 job을 취소합니다
+  cancelFlag  ?: Int32Array;
+}
+
+export interface WinspoolPrintControl {
+  timeoutMs?: number;
+  signal   ?: AbortSignal;
 }
 
 export interface WinspoolCapabilities {
@@ -70,5 +79,5 @@ export interface WinspoolBinding {
 
 export type WinspoolPrinter = {
   readonly target: WinspoolPrinterTarget;
-  print(data: Uint8Array): Promise<PrintResult>;
+  print(data: Uint8Array, signal?: AbortSignal): Promise<PrintResult>;
 };

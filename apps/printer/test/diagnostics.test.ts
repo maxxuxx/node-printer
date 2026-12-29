@@ -53,6 +53,14 @@ describe("Winspool 상태 비트 디코딩", () => {
     expect(status.online).toBe(true);
     expect(status.error).toBe(false);
   });
+
+  it("status가 0이어도 WORK_OFFLINE 속성이면 오프라인으로 본다", () => {
+    expect(decodeWinspoolStatus(0, 0x0400 | 0x0040)).toMatchObject({
+      online: false,
+      raw   : { status: 0, attributes: 0x0440 }
+    });
+    expect(decodeWinspoolStatus(0, 0x0040).online).toBe(true);
+  });
 });
 
 describe("용지 너비 → columns 계산", () => {
@@ -115,6 +123,32 @@ describe("getPaperInfo 우선순위", () => {
     })).rejects.toMatchObject({
       code: "ERR_CUPS_COMMAND_FAILED"
     });
+  });
+
+  it.each([
+    ["80x297mm", 80, 48],
+    ["58x210mm", 58, 32],
+    ["72x200mm", 72, 47]
+  ])("CUPS %s 용지를 인쇄 가능 폭으로 계산한다", async (pageSize, widthMm, columns) => {
+    const info = await getPaperInfo(cupsTarget, {
+      cups: {
+        platform: "linux",
+        runner  : {
+          run: async () => ({
+            stdout  : `PageSize/Media Size: *${pageSize}`,
+            stderr  : "",
+            exitCode: 0,
+            signal  : null
+          })
+        }
+      }
+    });
+
+    expect(info).toMatchObject({ source: "system", widthMm, columns });
+  });
+
+  it("80mm 인쇄 가능 폭에 dpi를 반영한다", () => {
+    expect(resolvePrintableDots({ widthMm: 80, dpi: 180 })).toBe(511);
   });
 
   it("시스템 조회 성공 후 너비만 없으면 기본값으로 폴백한다", async () => {

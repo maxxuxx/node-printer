@@ -35,7 +35,12 @@ struct PrintRawRequest {
   size_t bytesWritten = 0;
   bool ok = false;
   bool hasWin32Error = false;
+  napi_ref cancelFlagRef = nullptr;
+  volatile LONG* cancelFlag = nullptr;
 };
+
+// 한 번의 WritePrinter 크기를 제한해 청크 사이에서 취소를 확인함
+constexpr size_t kWriteChunkSize = 64 * 1024;
 
 PromiseState CreatePromise(napi_env env) {
   PromiseState state;
@@ -92,12 +97,6 @@ napi_value CreateError(napi_env env, const char* code, const char* message) {
 
 napi_value Reject(napi_env env, PromiseState state, napi_value error) {
   napi_reject_deferred(env, state.deferred, error);
-
-  return state.promise;
-}
-
-napi_value Resolve(napi_env env, PromiseState state, napi_value value) {
-  napi_resolve_deferred(env, state.deferred, value);
 
   return state.promise;
 }
@@ -293,19 +292,6 @@ napi_value CreateWin32Error(
   return error;
 }
 
-// 마지막 Win32 오류를 promise rejection으로 변환함
-napi_value RejectLastWin32Error(
-  napi_env env,
-  PromiseState state,
-  const char* operation,
-  const std::wstring& printerName = L"",
-  DWORD explicitCode = 0
-) {
-  const DWORD code = explicitCode == 0 ? GetLastError() : explicitCode;
-
-  return Reject(env, state, CreateWin32Error(env, operation, code, printerName));
-}
-
 // Object helpers
 
 // PRINTER_INFO_2W를 JS에서 쓰는 printer info 객체로 옮김
@@ -316,6 +302,7 @@ napi_value CreatePrinterInfo(napi_env env, const PRINTER_INFO_2W& info) {
 
   SetProperty(env, object, "name", CreateWideString(env, info.pPrinterName));
   SetProperty(env, object, "status", CreateUint32(env, info.Status));
+  SetProperty(env, object, "attributes", CreateUint32(env, info.Attributes));
 
   // 선택 필드는 Win32 값이 있을 때만 노출함
   if (info.pDriverName) {
@@ -419,6 +406,43 @@ bool ReadDataProperty(napi_env env, napi_value object, const uint8_t** data, siz
   return true;
 }
 
+// JS가 취소를 알릴 Int32Array를 worker thread가 읽을 수 있게 고정함
+void ReadCancelFlag(napi_env env, napi_value object, PrintRawRequest* request) {
+  bool hasProperty = false;
+
+  napi_has_named_property(env, object, "cancelFlag", &hasProperty);
+
+  if (!hasProperty) {
+    return;
+  }
+
+  napi_value value;
+  bool isTypedArray = false;
+
+  napi_get_named_property(env, object, "cancelFlag", &value);
+  napi_is_typedarray(env, value, &isTypedArray);
+
+  if (!isTypedArray) {
+    return;
+  }
+
+  napi_typedarray_type type;
+  size_t length = 0;
+  void* data = nullptr;
+
+  if (
+    napi_get_typedarray_info(env, value, &type, &length, &data, nullptr, nullptr) != napi_ok ||
+    type != napi_int32_array ||
+    length == 0
+  ) {
+    return;
+  }
+
+  if (napi_create_reference(env, value, 1, &request->cancelFlagRef) == napi_ok) {
+    request->cancelFlag = static_cast<volatile LONG*>(data);
+  }
+}
+
 // Async print worker
 
 // worker thread의 Win32 실패를 완료 콜백에서 처리하도록 기록함
@@ -434,6 +458,19 @@ void SetMessageFailure(PrintRawRequest* request, const char* code, const char* m
   request->errorMessage = message;
 }
 
+// JS가 취소 플래그를 켰는지 worker thread에서 확인함
+bool IsCanceled(const PrintRawRequest* request) {
+  return request->cancelFlag && InterlockedCompareExchange(request->cancelFlag, 0, 0) != 0;
+}
+
+// 취소된 job을 spooler에서 제거하고 지금까지 쓴 byte 수를 남김
+void AbortCanceledPrint(PrintRawRequest* request, HANDLE printerHandle, size_t written) {
+  SetMessageFailure(request, "ERR_PRINT_CANCELED", "Winspool print was canceled");
+  request->bytesWritten = written;
+  AbortPrinter(printerHandle);
+  ClosePrinter(printerHandle);
+}
+
 // worker thread에서 Winspool raw 출력 생명주기를 순서대로 실행함
 void ExecutePrintRaw(napi_env env, void* data) {
   (void)env;
@@ -444,6 +481,13 @@ void ExecutePrintRaw(napi_env env, void* data) {
   // OpenPrinterW 실패는 프린터 접근 단계의 Win32 오류로 기록함
   if (!OpenPrinterW(const_cast<LPWSTR>(request->printerName.c_str()), &printerHandle, nullptr)) {
     SetWin32Failure(request, "OpenPrinterW", GetLastError());
+    return;
+  }
+
+  // OpenPrinterW가 오래 걸린 사이 취소됐으면 job을 만들지 않음
+  if (IsCanceled(request)) {
+    SetMessageFailure(request, "ERR_PRINT_CANCELED", "Winspool print was canceled");
+    ClosePrinter(printerHandle);
     return;
   }
 
@@ -474,8 +518,13 @@ void ExecutePrintRaw(napi_env env, void* data) {
 
   // WritePrinter 제한을 넘지 않도록 데이터를 여러 청크로 나누어 씀
   while (totalWritten < request->bytes.size()) {
+    if (IsCanceled(request)) {
+      AbortCanceledPrint(request, printerHandle, totalWritten);
+      return;
+    }
+
     const size_t remaining = request->bytes.size() - totalWritten;
-    const DWORD requested = static_cast<DWORD>(std::min<size_t>(remaining, 0x7fffffff));
+    const DWORD requested = static_cast<DWORD>(std::min<size_t>(remaining, kWriteChunkSize));
     DWORD written = 0;
 
     // WritePrinter 실패는 job을 abort해 부분 출력 상태를 정리함
@@ -500,6 +549,12 @@ void ExecutePrintRaw(napi_env env, void* data) {
     }
 
     totalWritten += written;
+  }
+
+  // EndDocPrinter 이후에는 되돌릴 수 없으므로 마지막으로 취소를 확인함
+  if (IsCanceled(request)) {
+    AbortCanceledPrint(request, printerHandle, totalWritten);
+    return;
   }
 
   // 페이지 종료 실패는 job을 abort하고 handle을 닫음
@@ -534,6 +589,10 @@ void CompletePrintRaw(napi_env env, napi_status status, void* data) {
   auto* request = static_cast<PrintRawRequest*>(data);
 
   napi_delete_async_work(env, request->work);
+
+  if (request->cancelFlagRef) {
+    napi_delete_reference(env, request->cancelFlagRef);
+  }
 
   // N-API async work 자체 실패는 일반 Winspool 실패로 반환함
   if (status != napi_ok) {
@@ -574,62 +633,156 @@ void CompletePrintRaw(napi_env env, napi_status status, void* data) {
     return;
   }
 
-  napi_reject_deferred(
-    env,
-    request->deferred,
-    CreateError(env, request->errorCode.c_str(), request->errorMessage.c_str())
-  );
+  napi_value error = CreateError(env, request->errorCode.c_str(), request->errorMessage.c_str());
+
+  SetProperty(env, error, "bytesWritten", CreateNumber(env, static_cast<double>(request->bytesWritten)));
+  napi_reject_deferred(env, request->deferred, error);
   delete request;
+}
+
+// Async query worker
+
+struct QueryRequest;
+
+using QueryExecute = void (*)(QueryRequest* request);
+using QueryBuild = napi_value (*)(napi_env env, const QueryRequest& request);
+
+// 조회 결과를 worker thread에서 채우고 main thread에서 JS 값으로 바꿀 때까지 보관함
+struct QueryRequest {
+  napi_deferred deferred = nullptr;
+  napi_async_work work = nullptr;
+  QueryExecute execute = nullptr;
+  QueryBuild build = nullptr;
+  std::wstring printerName;
+  DWORD jobId = 0;
+  std::vector<BYTE> buffer;
+  std::wstring text;
+  DWORD count = 0;
+  bool found = false;
+  int printableWidthDots = 0;
+  int widthMm = 0;
+  int dpi = 0;
+  const char* operation = nullptr;
+  DWORD win32Code = 0;
+};
+
+void SetQueryFailure(QueryRequest* request, const char* operation, DWORD code) {
+  request->operation = operation;
+  request->win32Code = code;
+}
+
+void ExecuteQuery(napi_env env, void* data) {
+  (void)env;
+
+  auto* request = static_cast<QueryRequest*>(data);
+
+  request->execute(request);
+}
+
+// main thread에서 조회 결과를 promise resolve 또는 reject로 마무리함
+void CompleteQuery(napi_env env, napi_status status, void* data) {
+  auto* request = static_cast<QueryRequest*>(data);
+
+  napi_delete_async_work(env, request->work);
+
+  if (status != napi_ok) {
+    napi_reject_deferred(
+      env,
+      request->deferred,
+      CreateError(env, "ERR_WINSPOOL_FAILED", "Winspool async work failed")
+    );
+  } else if (request->operation) {
+    napi_reject_deferred(
+      env,
+      request->deferred,
+      CreateWin32Error(env, request->operation, request->win32Code, request->printerName)
+    );
+  } else {
+    napi_resolve_deferred(env, request->deferred, request->build(env, *request));
+  }
+
+  delete request;
+}
+
+// 조회 요청을 worker thread에 등록하고 실패하면 즉시 거부함
+napi_value QueueQuery(napi_env env, PromiseState state, QueryRequest* request) {
+  napi_value resourceName;
+
+  request->deferred = state.deferred;
+  napi_create_string_utf8(env, "WinspoolQuery", NAPI_AUTO_LENGTH, &resourceName);
+
+  if (napi_create_async_work(
+    env,
+    nullptr,
+    resourceName,
+    ExecuteQuery,
+    CompleteQuery,
+    request,
+    &request->work
+  ) != napi_ok) {
+    delete request;
+    return RejectMessage(env, state, "ERR_WINSPOOL_FAILED", "Failed to create winspool async work");
+  }
+
+  if (napi_queue_async_work(env, request->work) != napi_ok) {
+    napi_delete_async_work(env, request->work);
+    delete request;
+    return RejectMessage(env, state, "ERR_WINSPOOL_FAILED", "Failed to queue winspool async work");
+  }
+
+  return state.promise;
+}
+
+napi_value CreateNull(napi_env env) {
+  napi_value value;
+
+  napi_get_null(env, &value);
+
+  return value;
 }
 
 // Winspool operations
 
 // EnumPrintersW 두 번 호출 패턴으로 프린터 목록을 조회함
-napi_value ListPrintersWindows(napi_env env, PromiseState state) {
+void ExecuteListPrinters(QueryRequest* request) {
   DWORD needed = 0;
-  DWORD returned = 0;
   const DWORD flags = PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS;
 
   // 첫 호출은 필요한 buffer 크기를 얻기 위한 Win32 probe임
-  EnumPrintersW(flags, nullptr, 2, nullptr, 0, &needed, &returned);
+  if (EnumPrintersW(flags, nullptr, 2, nullptr, 0, &needed, &request->count)) {
+    return;
+  }
 
   const DWORD firstError = GetLastError();
 
-  // 필요 buffer가 없으면 빈 목록인지 API 실패인지 GetLastError로 구분함
   if (needed == 0) {
-    // 프린터가 없는 정상 상태는 빈 배열로 반환함
-    if (firstError == ERROR_SUCCESS) {
-      napi_value printers;
-
-      napi_create_array_with_length(env, 0, &printers);
-
-      return Resolve(env, state, printers);
-    }
-
-    return RejectLastWin32Error(env, state, "EnumPrintersW", L"", firstError);
+    SetQueryFailure(request, "EnumPrintersW", firstError);
+    return;
   }
 
-  std::vector<BYTE> buffer(needed);
+  request->buffer.resize(needed);
 
   // 두 번째 EnumPrintersW 호출 실패는 최신 Win32 오류로 반환함
-  if (!EnumPrintersW(flags, nullptr, 2, buffer.data(), needed, &needed, &returned)) {
-    return RejectLastWin32Error(env, state, "EnumPrintersW");
+  if (!EnumPrintersW(flags, nullptr, 2, request->buffer.data(), needed, &needed, &request->count)) {
+    SetQueryFailure(request, "EnumPrintersW", GetLastError());
   }
+}
 
-  const auto* printerInfo = reinterpret_cast<const PRINTER_INFO_2W*>(buffer.data());
+napi_value BuildPrinterList(napi_env env, const QueryRequest& request) {
+  const auto* printerInfo = reinterpret_cast<const PRINTER_INFO_2W*>(request.buffer.data());
   napi_value printers;
 
-  napi_create_array_with_length(env, returned, &printers);
+  napi_create_array_with_length(env, request.count, &printers);
 
-  for (DWORD index = 0; index < returned; index += 1) {
+  for (DWORD index = 0; index < request.count; index += 1) {
     napi_set_element(env, printers, index, CreatePrinterInfo(env, printerInfo[index]));
   }
 
-  return Resolve(env, state, printers);
+  return printers;
 }
 
 // GetDefaultPrinterW buffer probe 후 기본 프린터 이름을 읽음
-napi_value GetDefaultPrinterWindows(napi_env env, PromiseState state) {
+void ExecuteGetDefaultPrinter(QueryRequest* request) {
   DWORD needed = 0;
 
   // 첫 호출은 필요한 문자열 길이를 얻기 위한 Win32 probe임
@@ -639,29 +792,121 @@ napi_value GetDefaultPrinterWindows(napi_env env, PromiseState state) {
 
   // 기본 프린터가 없는 Windows 상태는 null로 반환함
   if (firstError == ERROR_FILE_NOT_FOUND) {
-    napi_value nullValue;
-
-    napi_get_null(env, &nullValue);
-
-    return Resolve(env, state, nullValue);
+    return;
   }
 
   // buffer 크기 probe가 예상 오류가 아니면 Win32 실패로 반환함
   if (needed == 0 || firstError != ERROR_INSUFFICIENT_BUFFER) {
-    return RejectLastWin32Error(env, state, "GetDefaultPrinterW", L"", firstError);
+    SetQueryFailure(request, "GetDefaultPrinterW", firstError);
+    return;
   }
 
   std::vector<wchar_t> buffer(needed);
 
   // 실제 기본 프린터 이름 조회 실패는 최신 Win32 오류로 반환함
   if (!GetDefaultPrinterW(buffer.data(), &needed)) {
-    return RejectLastWin32Error(env, state, "GetDefaultPrinterW");
+    SetQueryFailure(request, "GetDefaultPrinterW", GetLastError());
+    return;
   }
 
-  return Resolve(env, state, CreateWideString(env, buffer.data()));
+  request->text = buffer.data();
+  request->found = true;
+}
+
+napi_value BuildDefaultPrinter(napi_env env, const QueryRequest& request) {
+  return request.found ? CreateWideString(env, request.text.c_str()) : CreateNull(env);
 }
 
 // CreateDC + GetDeviceCaps로 드라이버에 설정된 용지 너비 정보를 조회함
+void ExecuteGetCapabilities(QueryRequest* request) {
+  // 프린터 드라이버 device context를 열어 인쇄 영역 정보를 읽음
+  HDC printerDc = CreateDCW(L"WINSPOOL", request->printerName.c_str(), nullptr, nullptr);
+
+  // device context 생성 실패는 프린터 접근 단계의 Win32 오류로 반환함
+  if (!printerDc) {
+    SetQueryFailure(request, "CreateDCW", GetLastError());
+    return;
+  }
+
+  request->printableWidthDots = GetDeviceCaps(printerDc, HORZRES);
+  request->dpi                = GetDeviceCaps(printerDc, LOGPIXELSX);
+  request->widthMm            = GetDeviceCaps(printerDc, HORZSIZE);
+
+  DeleteDC(printerDc);
+}
+
+napi_value BuildCapabilities(napi_env env, const QueryRequest& request) {
+  napi_value result;
+
+  napi_create_object(env, &result);
+  SetProperty(env, result, "printableWidthDots", CreateNumber(env, request.printableWidthDots));
+  SetProperty(env, result, "widthMm", CreateNumber(env, request.widthMm));
+  SetProperty(env, result, "dpi", CreateNumber(env, request.dpi));
+
+  return result;
+}
+
+// printerName과 jobId로 현재 Winspool 작업 상태를 조회함
+void ExecuteGetJobInfo(QueryRequest* request) {
+  HANDLE printerHandle = nullptr;
+
+  if (!OpenPrinterW(const_cast<LPWSTR>(request->printerName.c_str()), &printerHandle, nullptr)) {
+    SetQueryFailure(request, "OpenPrinterW", GetLastError());
+    return;
+  }
+
+  DWORD needed = 0;
+  GetJobW(printerHandle, request->jobId, 2, nullptr, 0, &needed);
+  const DWORD probeError = GetLastError();
+
+  // 완료되어 spooler에서 제거된 job은 null로 반환함
+  if (probeError == ERROR_INVALID_PARAMETER || probeError == ERROR_FILE_NOT_FOUND) {
+    ClosePrinter(printerHandle);
+    return;
+  }
+
+  if (needed == 0 || probeError != ERROR_INSUFFICIENT_BUFFER) {
+    SetQueryFailure(request, "GetJobW", probeError);
+    ClosePrinter(printerHandle);
+    return;
+  }
+
+  request->buffer.resize(needed);
+
+  if (GetJobW(printerHandle, request->jobId, 2, request->buffer.data(), needed, &needed)) {
+    request->found = true;
+  } else {
+    SetQueryFailure(request, "GetJobW", GetLastError());
+  }
+
+  ClosePrinter(printerHandle);
+}
+
+napi_value BuildJobInfo(napi_env env, const QueryRequest& request) {
+  return request.found
+    ? CreateJobInfo(env, *reinterpret_cast<const JOB_INFO_2W*>(request.buffer.data()))
+    : CreateNull(env);
+}
+
+napi_value ListPrintersWindows(napi_env env, PromiseState state) {
+  auto* request = new QueryRequest();
+
+  request->execute = ExecuteListPrinters;
+  request->build = BuildPrinterList;
+
+  return QueueQuery(env, state, request);
+}
+
+napi_value GetDefaultPrinterWindows(napi_env env, PromiseState state) {
+  auto* request = new QueryRequest();
+
+  request->execute = ExecuteGetDefaultPrinter;
+  request->build = BuildDefaultPrinter;
+
+  return QueueQuery(env, state, request);
+}
+
+// JS printerName을 검증하고 용지 너비 조회를 worker thread에 등록함
 napi_value GetPrinterCapabilitiesWindows(napi_env env, PromiseState state, napi_callback_info info) {
   size_t argc = 1;
   napi_value args[1];
@@ -680,31 +925,16 @@ napi_value GetPrinterCapabilitiesWindows(napi_env env, PromiseState state, napi_
     return RejectMessage(env, state, "ERR_INVALID_TARGET", "printerName is required");
   }
 
-  // 프린터 드라이버 device context를 열어 인쇄 영역 정보를 읽음
-  HDC printerDc = CreateDCW(L"WINSPOOL", printerName.c_str(), nullptr, nullptr);
+  auto* request = new QueryRequest();
 
-  // device context 생성 실패는 프린터 접근 단계의 Win32 오류로 반환함
-  if (!printerDc) {
-    return RejectLastWin32Error(env, state, "CreateDCW", printerName);
-  }
+  request->execute = ExecuteGetCapabilities;
+  request->build = BuildCapabilities;
+  request->printerName = printerName;
 
-  const int printableWidthDots = GetDeviceCaps(printerDc, HORZRES);
-  const int dpi                = GetDeviceCaps(printerDc, LOGPIXELSX);
-  const int widthMm            = GetDeviceCaps(printerDc, HORZSIZE);
-
-  DeleteDC(printerDc);
-
-  napi_value result;
-
-  napi_create_object(env, &result);
-  SetProperty(env, result, "printableWidthDots", CreateNumber(env, printableWidthDots));
-  SetProperty(env, result, "widthMm", CreateNumber(env, widthMm));
-  SetProperty(env, result, "dpi", CreateNumber(env, dpi));
-
-  return Resolve(env, state, result);
+  return QueueQuery(env, state, request);
 }
 
-// printerName과 jobId로 현재 Winspool 작업 상태를 조회함
+// JS 인자를 검증하고 작업 상태 조회를 worker thread에 등록함
 napi_value GetJobInfoWindows(napi_env env, PromiseState state, napi_callback_info info) {
   size_t argc = 2;
   napi_value args[2];
@@ -726,41 +956,14 @@ napi_value GetJobInfoWindows(napi_env env, PromiseState state, napi_callback_inf
     return RejectMessage(env, state, "ERR_INVALID_TARGET", "jobId must be a positive integer");
   }
 
-  HANDLE printerHandle = nullptr;
+  auto* request = new QueryRequest();
 
-  if (!OpenPrinterW(const_cast<LPWSTR>(printerName.c_str()), &printerHandle, nullptr)) {
-    return RejectLastWin32Error(env, state, "OpenPrinterW", printerName);
-  }
+  request->execute = ExecuteGetJobInfo;
+  request->build = BuildJobInfo;
+  request->printerName = printerName;
+  request->jobId = jobId;
 
-  DWORD needed = 0;
-  GetJobW(printerHandle, jobId, 2, nullptr, 0, &needed);
-  const DWORD probeError = GetLastError();
-
-  // 완료되어 spooler에서 제거된 job은 null로 반환함
-  if (probeError == ERROR_INVALID_PARAMETER || probeError == ERROR_FILE_NOT_FOUND) {
-    ClosePrinter(printerHandle);
-    napi_value nullValue;
-    napi_get_null(env, &nullValue);
-    return Resolve(env, state, nullValue);
-  }
-
-  if (needed == 0 || probeError != ERROR_INSUFFICIENT_BUFFER) {
-    ClosePrinter(printerHandle);
-    return RejectLastWin32Error(env, state, "GetJobW", printerName, probeError);
-  }
-
-  std::vector<BYTE> buffer(needed);
-
-  if (!GetJobW(printerHandle, jobId, 2, buffer.data(), needed, &needed)) {
-    const DWORD getJobError = GetLastError();
-    ClosePrinter(printerHandle);
-    return RejectLastWin32Error(env, state, "GetJobW", printerName, getJobError);
-  }
-
-  const auto* jobInfo = reinterpret_cast<const JOB_INFO_2W*>(buffer.data());
-  napi_value result = CreateJobInfo(env, *jobInfo);
-  ClosePrinter(printerHandle);
-  return Resolve(env, state, result);
+  return QueueQuery(env, state, request);
 }
 
 // JS printRaw 입력을 검증하고 async worker 요청으로 포장함
@@ -811,6 +1014,7 @@ napi_value PrintRawWindows(napi_env env, PromiseState state, napi_callback_info 
   request->printerName = printerName;
   request->documentName = documentName;
   request->bytes.assign(data, data + length);
+  ReadCancelFlag(env, args[0], request);
 
   napi_value resourceName;
 
@@ -828,6 +1032,7 @@ napi_value PrintRawWindows(napi_env env, PromiseState state, napi_callback_info 
 
   // async work 생성 실패는 request를 해제하고 즉시 거부함
   if (createStatus != napi_ok) {
+    if (request->cancelFlagRef) napi_delete_reference(env, request->cancelFlagRef);
     delete request;
     return RejectMessage(env, state, "ERR_WINSPOOL_FAILED", "Failed to create winspool async work");
   }
@@ -836,6 +1041,7 @@ napi_value PrintRawWindows(napi_env env, PromiseState state, napi_callback_info 
 
   // queue 등록 실패는 async work와 request를 함께 정리함
   if (queueStatus != napi_ok) {
+    if (request->cancelFlagRef) napi_delete_reference(env, request->cancelFlagRef);
     napi_delete_async_work(env, request->work);
     delete request;
     return RejectMessage(env, state, "ERR_WINSPOOL_FAILED", "Failed to queue winspool async work");

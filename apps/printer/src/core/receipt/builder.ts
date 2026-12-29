@@ -53,6 +53,8 @@ import { assertScale } from "./validators.js";
 // Receipt builder
 
 const DEFAULT_COLUMNS = 42;
+// 2바이트 문자를 전각(2칸)으로 인쇄하는 인코딩입니다
+const DOUBLE_BYTE_ENCODINGS = new Set<ReceiptEncoding>(["cp949", "cp932", "cp950", "big5", "gb18030"]);
 const WINDOWS_1258_SHAPE_MARKS = new Set(["\u0302", "\u0306", "\u031b"]);
 const WINDOWS_1258_VIETNAMESE_MARKS = new Set([
   "\u0300",
@@ -116,6 +118,11 @@ function normalizeTextForEncoding(value: string, encoding: ReceiptEncoding): str
 
   if (encoding === "windows-1258") {
     return normalizeWindows1258Text(value);
+  }
+
+  // cp949에는 반각 원화 기호(U+20A9)가 없어 전각 기호(U+FFE6)로 바꿉니다
+  if (encoding === "cp949") {
+    return value.normalize("NFC").replaceAll("\u20a9", "\uffe6");
   }
 
   return value.normalize("NFC");
@@ -539,6 +546,13 @@ class EscPosReceiptBuilder implements ReceiptBuilder {
   }
 
   private textMetrics(): TextMetrics {
+    if (DOUBLE_BYTE_ENCODINGS.has(this.currentEncoding)) {
+      return {
+        measure: (value) => this.measureDoubleByteWidth(value),
+        units  : (value) => Array.from(value.normalize("NFC"))
+      };
+    }
+
     if (this.currentEncoding !== "windows-1258") {
       return {
         measure: measureTextWidth,
@@ -550,6 +564,16 @@ class EscPosReceiptBuilder implements ReceiptBuilder {
       measure: (value) => this.encodeText(value, "windows-1258").length,
       units  : (value) => Array.from(value.normalize("NFC"))
     };
+  }
+
+  // 실제 인코딩 결과가 1바이트면 1칸, 2바이트면 2칸으로 계산합니다
+  private measureDoubleByteWidth(value: string): number {
+    return Array.from(value.normalize("NFC")).reduce((width, char) => {
+      const byteLength = this.encodeText(char).length;
+
+      // gb18030의 4바이트 문자는 바이트 수로 폭을 알 수 없어 Unicode 폭을 사용합니다
+      return width + (byteLength > 2 ? measureTextWidth(char) : byteLength);
+    }, 0);
   }
 
   private tableCell(row: ReceiptTableRow, key: string | undefined, index: number): string {
@@ -576,6 +600,13 @@ class EscPosReceiptBuilder implements ReceiptBuilder {
 
     if (encoding === "utf8") {
       return this.encoder.encode(value);
+    }
+
+    if (!iconv.encodingExists(encoding)) {
+      throw new PrinterError({
+        code   : "ERR_ENCODING_FAILED",
+        message: `Receipt encoding is not supported: ${String(encoding)}`
+      });
     }
 
     return Uint8Array.from(iconv.encode(normalizeTextForEncoding(value, encoding), encoding));

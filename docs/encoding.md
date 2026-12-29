@@ -59,6 +59,8 @@ Treat the values below as common candidates, then confirm them against the print
 
 For Korean receipts, start with `encoding: "cp949"` and use the code page value documented by the printer vendor
 
+With `cp949`, the won sign `₩` (U+20A9) is encoded as the full-width `￦` (U+FFE6) and takes two columns
+
 For English-only receipts, `ascii` or the default `utf8` works when the printer path accepts those bytes
 
 For Western European receipts, try `cp850`, `cp858`, or `windows-1252` depending on the printer table

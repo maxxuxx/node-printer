@@ -1,6 +1,8 @@
 import {
   PrinterError,
+  createCanceledError,
   enqueuePrinterOperation,
+  throwIfCanceled,
   type BluetoothPrinterTarget,
   type CupsPrinterTarget,
   type NetworkPrinterTarget,
@@ -11,22 +13,51 @@ import {
   type WinspoolPrinterTarget
 } from "#core";
 
-import type { PrinterMethodOptions } from "./types.js";
+import type { PrintOptions } from "./types.js";
 
 // Print dispatch
 
 export async function print(
   target: PrinterTarget,
   data: Uint8Array,
-  options: PrinterMethodOptions = {}
+  options: PrintOptions = {}
 ): Promise<PrintResult> {
-  return enqueuePrinterOperation(target, () => printTarget(target, data, options));
+  const { signal } = options;
+  let started      = false;
+
+  throwIfCanceled(signal);
+
+  const operation = enqueuePrinterOperation(target, async () => {
+    // 대기 중 취소된 작업은 차례가 와도 프린터로 보내지 않습니다
+    throwIfCanceled(signal);
+    started = true;
+
+    return printTarget(target, data, options);
+  });
+
+  if (!signal) {
+    return operation;
+  }
+
+  return new Promise((resolve, reject) => {
+    // 전송이 시작된 뒤의 취소는 각 transport가 처리하고 결과를 알려줍니다
+    const onAbort = (): void => {
+      if (!started) {
+        reject(createCanceledError(signal));
+      }
+    };
+
+    signal.addEventListener("abort", onAbort, { once: true });
+    operation
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", onAbort));
+  });
 }
 
 async function printTarget(
   target: PrinterTarget,
   data: Uint8Array,
-  options: PrinterMethodOptions
+  options: PrintOptions
 ): Promise<PrintResult> {
   const targetType = target?.type;
 
@@ -34,7 +65,7 @@ async function printTarget(
     case "serial": {
       const { printSerial } = await import("#serial");
 
-      return printSerial(target as SerialPrinterTarget, data, options.serial);
+      return printSerial(target as SerialPrinterTarget, data, options.serial, options.signal);
     }
 
     case "network": {
@@ -45,7 +76,7 @@ async function printTarget(
       );
 
       try {
-        return await printer.print(data);
+        return await printer.print(data, options.signal);
       } finally {
         await printer.close();
       }
@@ -54,7 +85,7 @@ async function printTarget(
     case "cups": {
       const { printRaw } = await import("#cups");
 
-      return printRaw(target as CupsPrinterTarget, data, options.cups);
+      return printRaw(target as CupsPrinterTarget, data, options.cups, options.signal);
     }
 
     case "winspool": {
@@ -70,19 +101,19 @@ async function printTarget(
       return createWinspoolPrinter(
         target as WinspoolPrinterTarget,
         options.winspool
-      ).print(data);
+      ).print(data, options.signal);
     }
 
     case "system": {
       const { printSystem } = await import("#system");
 
-      return printSystem(target as SystemPrinterTarget, data, options.system);
+      return printSystem(target as SystemPrinterTarget, data, options.system, options.signal);
     }
 
     case "bluetooth": {
       const { printBluetooth } = await import("#bluetooth");
 
-      return printBluetooth(target as BluetoothPrinterTarget, data, options.bluetooth);
+      return printBluetooth(target as BluetoothPrinterTarget, data, options.bluetooth, options.signal);
     }
 
     default:

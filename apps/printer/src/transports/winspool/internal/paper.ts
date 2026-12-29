@@ -2,6 +2,7 @@ import { PrinterError, type PaperCapabilities, type WinspoolPrinterTarget } from
 
 import { resolveWinspoolBinding } from "../binding.js";
 import type { WinspoolBinding } from "../types.js";
+import { callWinspool } from "./errors.js";
 
 // Paper capabilities
 
@@ -13,14 +14,18 @@ export async function getWinspoolPaperInfo(
   const resolvedBinding = resolveWinspoolBinding(binding);
 
   // 구버전 prebuild로는 capabilities 함수가 없을 수 있어 명시 오류로 안내합니다
-  if (typeof resolvedBinding.getPrinterCapabilities !== "function") {
+  const { getPrinterCapabilities } = resolvedBinding;
+
+  if (typeof getPrinterCapabilities !== "function") {
     throw new PrinterError({
       code   : "ERR_NATIVE_MODULE_UNAVAILABLE",
       message: "Winspool prebuild does not support getPrinterCapabilities. Rebuild the native prebuild."
     });
   }
 
-  const capabilities = await resolvedBinding.getPrinterCapabilities(target.printerName);
+  const capabilities = await callWinspool(
+    () => getPrinterCapabilities.call(resolvedBinding, target.printerName)
+  );
 
   return {
     printableWidthDots: toPositive(capabilities.printableWidthDots),

@@ -8,7 +8,8 @@ import { CupsPrinterTransport } from "./transport.js";
 export async function printRaw(
   target: CupsPrinterTarget,
   data: Uint8Array,
-  dependencies: CupsPrinterDependencies = {}
+  dependencies: CupsPrinterDependencies = {},
+  signal?: AbortSignal
 ): Promise<PrintResult> {
-  return new CupsPrinterTransport(target, dependencies).print(data);
+  return new CupsPrinterTransport(target, dependencies).print(data, signal);
 }

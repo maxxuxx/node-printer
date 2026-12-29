@@ -40,7 +40,15 @@ export function loadWinspoolBinding(): WinspoolBinding {
     });
   }
 
-  return require(prebuildPath) as WinspoolBinding;
+  try {
+    return require(prebuildPath) as WinspoolBinding;
+  } catch (error) {
+    throw new PrinterError({
+      code: "ERR_NATIVE_MODULE_UNAVAILABLE",
+      message: `Winspool prebuild failed to load for ${process.platform}-${process.arch}`,
+      cause: error
+    });
+  }
 }
 
 // Prebuild resolution

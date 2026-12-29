@@ -1,4 +1,4 @@
-import type { PrinterTarget } from "#core";
+import { PrinterError, type PrinterTarget } from "#core";
 
 import type { PrinterMethodOptions } from "./types.js";
 
@@ -6,6 +6,13 @@ export async function closePrinter(
   target: PrinterTarget,
   options: PrinterMethodOptions = {}
 ): Promise<void> {
+  if (!target?.type) {
+    throw new PrinterError({
+      code   : "ERR_INVALID_TARGET",
+      message: "Printer target type is invalid"
+    });
+  }
+
   if (target.type === "serial") {
     const { createSerialPrinter } = await import("#serial");
     await createSerialPrinter(target, options.serial).close();

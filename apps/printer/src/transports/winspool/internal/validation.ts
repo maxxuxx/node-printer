@@ -11,6 +11,13 @@ export function validateWinspoolTarget(target: WinspoolPrinterTarget): void {
       message: "Winspool printerName is required"
     });
   }
+
+  if (target.timeoutMs !== undefined && (!Number.isInteger(target.timeoutMs) || target.timeoutMs < 1)) {
+    throw new PrinterError({
+      code   : "ERR_INVALID_TARGET",
+      message: "Winspool timeoutMs must be greater than 0"
+    });
+  }
 }
 
 export function validatePrintRawOptions(options: WinspoolPrintRawOptions): void {

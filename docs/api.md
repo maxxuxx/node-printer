@@ -106,8 +106,18 @@ additional delay after a successful close, not a substitute for it.
 
 An early disconnect, reset, or closing timeout rejects with `partial: true` and
 `retryable: false`, since some or all of the receipt may already have printed.
-Only connection failures before submission are automatically retried. Printers
-must support orderly TCP close in response to the client's FIN. Neither
+Only connection failures before submission are automatically retried.
+
+If all bytes were submitted but the printer never closes its side, the error code
+is `ERR_DELIVERY_UNCONFIRMED`. Check the paper before printing again. For printers
+that do not close the connection, use `deliveryMode: "status"`: a ready ESC/POS
+status reply then completes the job even without the close, after waiting up to
+`timeoutMs` for it.
+
+In `status` mode, a paper out, cover open, offline, or device error reply rejects
+with `ERR_PRINTER_NOT_READY`, and `error.cause` holds the decoded status. The
+printer may still print the received receipt after recovery, so do not resend it
+automatically. Neither
 `transmitted` nor `acknowledged` confirms physical paper completion.
 
 ### Serial
@@ -242,7 +252,7 @@ Each boolean is left `undefined` when the source cannot report that field, so `u
 | target              | source     | Behavior                                                       |
 | ------------------- | ---------- | -------------------------------------------------------------- |
 | `serial`/`network`  | `"escpos"` | Sends `DLE EOT 1~4` and decodes the response bytes             |
-| `winspool`          | `"winspool"` | Decodes the Windows Spooler `PRINTER_STATUS` bit flags       |
+| `winspool`          | `"winspool"` | Decodes the Windows Spooler `PRINTER_STATUS` bits and the work-offline attribute |
 | `cups`              | `"cups"`   | Parses `lpstat -l -p` state text and `printer-state-reasons`   |
 
 Serial and network status requires a printer that supports ESC/POS real-time status, and throws a timeout error when there is no response
@@ -287,6 +297,8 @@ interface PaperInfo {
 | `font`           | `"a"`   | Font width basis for the dots-to-columns calculation             |
 | `paper`          | -       | Manual `"58mm"`/`"80mm"` preset or `{ widthMm, printableWidthDots, dpi }` |
 | `columns`        | -       | Forces a fixed `columns` value and skips all detection           |
+
+When only `widthMm` is known, `58` and `80` are treated as full paper widths and use the preset printable width. Other values are converted as printable widths
 
 Serial and network direct connections cannot read a system width, so they fall back to `paper` or the default
 
@@ -612,6 +624,22 @@ await savePrinter({
 | `removeSavedPrinter(id)`                 | `Promise<void>`                      | Removes one saved printer by id    |
 | `clearSavedPrinters()`                   | `Promise<void>`                      | Removes all saved printers         |
 
+## Cancel a print
+
+Pass an `AbortSignal` to `print` to cancel a queued or running job
+
+```ts
+const controller = new AbortController();
+const job = print(target, receipt, { signal: controller.signal });
+
+controller.abort();
+await job; // ERR_PRINT_CANCELED
+```
+
+A queued job is removed without sending anything and rejects with `partial: false`. Once sending has started, the package closes the connection or stops the spooler submission. `partial: true` means some data may already have reached the printer. A job that finished before the cancellation took effect resolves normally, and jobs already in the OS spool queue are not removed
+
+`winspool` targets accept `timeoutMs` (default `30000`). On timeout the spooler job is aborted if it has not been submitted yet
+
 ## PrinterMethodOptions
 
 Most app code does not need to pass `options`
@@ -670,6 +698,8 @@ try {
 }
 ```
 
+`error.cause` keeps the original error from native modules, adapters, and the file system. For example, Winspool errors expose `error.cause.win32Code` and `error.cause.operation`. When `error.partial` is `true`, some or all of the data may already have been sent, so check the paper before printing again
+
 Main error codes are listed below
 
 | code                                  | Meaning                                           |
@@ -678,7 +708,10 @@ Main error codes are listed below
 | `ERR_UNSUPPORTED_PLATFORM`            | Transport is not supported on the current OS      |
 | `ERR_PRINTER_NOT_FOUND`               | Saved printer id was not found                    |
 | `ERR_CONNECTION_TIMEOUT`              | Network connection timed out                      |
-| `ERR_WRITE_TIMEOUT`                   | Network write timed out                           |
+| `ERR_WRITE_TIMEOUT`                   | Network, Bluetooth, or Winspool write timed out   |
+| `ERR_DELIVERY_UNCONFIRMED`            | All bytes were submitted but the printer did not close the connection |
+| `ERR_PRINTER_NOT_READY`               | Printer reported a state that prevents printing   |
+| `ERR_PRINT_CANCELED`                  | Print was canceled through `signal`               |
 | `ERR_CONNECTION_REFUSED`              | Network connection was refused                    |
 | `ERR_HOST_NOT_FOUND`                  | Host lookup failed                                |
 | `ERR_NETWORK_UNREACHABLE`             | Network is unreachable                            |
@@ -692,6 +725,7 @@ Main error codes are listed below
 | `ERR_NATIVE_MODULE_UNAVAILABLE`       | Native prebuild could not be loaded               |
 | `ERR_PRINTER_SETTINGS_NOT_CONFIGURED` | Saved settings file path is not configured        |
 | `ERR_INVALID_PRINTER_SETTINGS`        | Saved printer input is invalid                    |
+| `ERR_PRINTER_SETTINGS_FILE_FAILED`    | Saved settings file could not be read or written  |
 
 ## Type import example
 

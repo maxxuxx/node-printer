@@ -85,4 +85,4 @@ export { closeAllPrinters, closePrinter } from "./api/lifecycle.js";
 export { getStatus } from "./api/status.js";
 export { getPaperInfo, resolveColumns } from "./api/paper.js";
 export type { PaperInfoOptions } from "./api/paper.js";
-export type { ListPrinterType, PrinterListResult, PrinterMethodOptions } from "./api/types.js";
+export type { ListPrinterType, PrinterListResult, PrinterMethodOptions, PrintOptions } from "./api/types.js";

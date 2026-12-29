@@ -67,12 +67,12 @@ export function formatDivider(
 ): string {
   const normalized = typeof options === "string" ? { char: options } : options;
   const size       = normalized.width ?? width;
-  const mark       = Array.from(normalized.char ?? "-")[0] ?? "-";
+  const mark       = metrics.units(normalized.char ?? "-")[0] ?? "-";
 
   assertPositiveWidth(size, "Divider width");
 
   if (!normalized.text) {
-    return mark.repeat(size);
+    return fillColumns(mark, size, metrics);
   }
 
   return formatTextWithFill(normalized.text, size, mark, normalized.align ?? "center", metrics);
@@ -284,17 +284,24 @@ function formatTextWithFill(
   const remaining = Math.max(0, width - metrics.measure(text));
 
   if (align === "left") {
-    return `${text}${fill.repeat(remaining)}`;
+    return `${text}${fillColumns(fill, remaining, metrics)}`;
   }
 
   if (align === "right") {
-    return `${fill.repeat(remaining)}${text}`;
+    return `${fillColumns(fill, remaining, metrics)}${text}`;
   }
 
   const left  = Math.floor(remaining / 2);
   const right = remaining - left;
 
-  return `${fill.repeat(left)}${text}${fill.repeat(right)}`;
+  return `${fillColumns(fill, left, metrics)}${text}${fillColumns(fill, right, metrics)}`;
+}
+
+// 전각 문자로 채울 때 남는 1칸은 공백으로 맞춥니다
+function fillColumns(mark: string, width: number, metrics: TextMetrics): string {
+  const markWidth = Math.max(1, metrics.measure(mark));
+
+  return `${mark.repeat(Math.floor(width / markWidth))}${" ".repeat(width % markWidth)}`;
 }
 
 function assertPositiveWidth(width: number, name: string): void {

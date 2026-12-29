@@ -37,6 +37,7 @@ export interface WinspoolPrinterTarget {
   type         : "winspool";
   printerName  : string;
   documentName?: string;
+  timeoutMs   ?: number;
 }
 
 export interface CupsPrinterTarget {

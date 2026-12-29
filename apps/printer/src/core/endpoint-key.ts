@@ -2,6 +2,15 @@ import { PrinterError } from "./errors.js";
 import type { PrinterTarget } from "./types.js";
 
 export function getPrinterEndpointKey(target: PrinterTarget): string {
+  try {
+    return createEndpointKey(target);
+  } catch (error) {
+    // 필수 값이 빠진 target의 TypeError도 같은 오류 형식으로 전달합니다
+    throw error instanceof PrinterError ? error : invalidTarget(error);
+  }
+}
+
+function createEndpointKey(target: PrinterTarget): string {
   switch (target.type) {
     case "network":
       return `network:${target.host.toLowerCase()}:${target.port ?? 9100}`;
@@ -32,10 +41,11 @@ export function getPrinterEndpointKey(target: PrinterTarget): string {
   }
 }
 
-function invalidTarget(): PrinterError {
+function invalidTarget(cause?: unknown): PrinterError {
   return new PrinterError({
     code   : "ERR_INVALID_TARGET",
-    message: "Printer target type or connection details are invalid"
+    message: "Printer target type or connection details are invalid",
+    cause
   });
 }
 

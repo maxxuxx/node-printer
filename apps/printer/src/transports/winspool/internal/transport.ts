@@ -16,7 +16,7 @@ export class WinspoolPrinterTransport implements WinspoolPrinter {
     };
   }
 
-  async print(data: Uint8Array): Promise<PrintResult> {
+  async print(data: Uint8Array, signal?: AbortSignal): Promise<PrintResult> {
     const startedAt = Date.now();
     const result    = await printRaw(
       {
@@ -24,7 +24,8 @@ export class WinspoolPrinterTransport implements WinspoolPrinter {
         data,
         documentName: this.target.documentName
       },
-      this.binding
+      this.binding,
+      { timeoutMs: this.target.timeoutMs, signal }
     );
 
     return {

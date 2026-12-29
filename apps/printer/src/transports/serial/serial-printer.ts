@@ -20,9 +20,10 @@ export type { SerialPortInfo };
 export async function printSerial(
   target: SerialPrinterTarget,
   data: Uint8Array,
-  dependencies: SerialPrinterDependencies = {}
+  dependencies: SerialPrinterDependencies = {},
+  signal?: AbortSignal
 ): Promise<PrintResult> {
-  return createSerialPrinter(target, dependencies).print(data);
+  return createSerialPrinter(target, dependencies).print(data, signal);
 }
 
 export function createSerialPrinter(

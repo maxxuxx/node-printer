@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 
 import type { CupsCommandRequest, CupsCommandResult, CupsCommandRunner } from "../types.js";
-import { STDIN_CHUNK_SIZE } from "./defaults.js";
+import { KILL_GRACE_MS, STDIN_CHUNK_SIZE } from "./defaults.js";
 import { assertCommandSucceeded, normalizeCupsError } from "./errors.js";
 
 // Command runner
@@ -17,10 +17,20 @@ export class NodeCupsCommandRunner implements CupsCommandRunner {
       const stderrChunks : Buffer[] = [];
       let timedOut       = false;
 
+      let killTimer      : ReturnType<typeof setTimeout> | undefined;
+
+      // SIGTERM을 무시하는 프로세스가 큐를 계속 막지 않도록 강제 종료합니다
+      const stop = (): void => {
+        child.kill("SIGTERM");
+        killTimer ??= setTimeout(() => child.kill("SIGKILL"), KILL_GRACE_MS);
+      };
+
       const timeout = setTimeout(() => {
         timedOut = true;
-        child.kill("SIGTERM");
+        stop();
       }, request.timeoutMs);
+
+      request.signal?.addEventListener("abort", stop, { once: true });
 
       child.stdout.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
       child.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
@@ -32,11 +42,14 @@ export class NodeCupsCommandRunner implements CupsCommandRunner {
 
       child.once("error", (error) => {
         clearTimeout(timeout);
+        request.signal?.removeEventListener("abort", stop);
         reject(error);
       });
 
       child.once("close", (exitCode, signal) => {
         clearTimeout(timeout);
+        clearTimeout(killTimer);
+        request.signal?.removeEventListener("abort", stop);
 
         resolve({
           stdout  : Buffer.concat(stdoutChunks).toString("utf8"),

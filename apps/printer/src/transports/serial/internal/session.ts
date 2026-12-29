@@ -1,4 +1,4 @@
-import { PrinterError } from "#core";
+import { PrinterError, raceCancel, throwIfCanceled } from "#core";
 
 import type { SerialPortConnection, SerialPortConstructor } from "../types.js";
 import { callbackToPromise, withSerialTimeout } from "./async.js";
@@ -21,17 +21,19 @@ export class SerialSession {
     return this.SerialPort === SerialPort && getOpenSignature(this.target) === getOpenSignature(target);
   }
 
-  async write(data: Uint8Array): Promise<number> {
+  async write(data: Uint8Array, signal?: AbortSignal): Promise<number> {
     const port = await this.open();
     let written = 0;
 
     for (const chunk of serialChunks(data, this.target.chunkSize)) {
+      throwIfCanceled(signal, { partial: written > 0, bytesWritten: written });
+
       try {
-        await withSerialTimeout(
+        await raceCancel(withSerialTimeout(
           callbackToPromise((done) => port.write(chunk, done)),
           this.target.timeoutMs,
           "write"
-        );
+        ), signal);
       } catch (error) {
         const normalized = normalizeSerialError(error, "write");
         throw new PrinterError({
@@ -48,11 +50,11 @@ export class SerialSession {
     }
 
     try {
-      await withSerialTimeout(
+      await raceCancel(withSerialTimeout(
         callbackToPromise((done) => port.drain(done)),
         this.target.timeoutMs,
         "drain"
-      );
+      ), signal);
     } catch (error) {
       const normalized = normalizeSerialError(error, "drain");
 
@@ -138,12 +140,20 @@ export class SerialSession {
     this.port = undefined;
   }
 
+  private createPort(): SerialPortConnection {
+    try {
+      return new this.SerialPort(toSerialOpenOptions(this.target));
+    } catch (error) {
+      throw normalizeSerialError(error, "open");
+    }
+  }
+
   private async open(): Promise<SerialPortConnection> {
     if (this.port?.isOpen) {
       return this.port;
     }
 
-    const port = new this.SerialPort(toSerialOpenOptions(this.target));
+    const port = this.createPort();
     let abandoned = false;
 
     // open callback이 timeout 이후에 도착하면 늦게 열린 포트를 정리합니다.
