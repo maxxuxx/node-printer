@@ -25,6 +25,7 @@ export interface CupsCommandRequest {
   args     : string[];
   input   ?: Uint8Array;
   timeoutMs: number;
+  signal  ?: AbortSignal;
 }
 
 export interface CupsCommandResult {

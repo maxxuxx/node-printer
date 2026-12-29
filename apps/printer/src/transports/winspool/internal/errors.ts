@@ -22,7 +22,7 @@ export async function callWinspool<T>(
       code   : getPrinterErrorCode(error),
       message: error instanceof Error ? error.message : `Winspool operation failed: ${String(error)}`,
       cause  : error,
-      partial: options.printing === true && !failedBeforeWrite(error)
+      partial: options.printing === true && mayHavePrinted(error)
     });
   }
 }
@@ -31,6 +31,15 @@ function getPrinterErrorCode(error: unknown): PrinterErrorCode {
   const code = getStringProperty(error, "code");
 
   return PRINTER_ERROR_CODES.find((item) => item === code) ?? "ERR_WINSPOOL_FAILED";
+}
+
+function mayHavePrinted(error: unknown): boolean {
+  // native가 취소를 처리하면 실제로 쓴 byte 수를 알려줍니다
+  if (getStringProperty(error, "code") === "ERR_PRINT_CANCELED") {
+    return (error as { bytesWritten?: number }).bytesWritten !== 0;
+  }
+
+  return !failedBeforeWrite(error);
 }
 
 function failedBeforeWrite(error: unknown): boolean {

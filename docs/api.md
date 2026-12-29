@@ -624,6 +624,22 @@ await savePrinter({
 | `removeSavedPrinter(id)`                 | `Promise<void>`                      | Removes one saved printer by id    |
 | `clearSavedPrinters()`                   | `Promise<void>`                      | Removes all saved printers         |
 
+## Cancel a print
+
+Pass an `AbortSignal` to `print` to cancel a queued or running job
+
+```ts
+const controller = new AbortController();
+const job = print(target, receipt, { signal: controller.signal });
+
+controller.abort();
+await job; // ERR_PRINT_CANCELED
+```
+
+A queued job is removed without sending anything and rejects with `partial: false`. Once sending has started, the package closes the connection or stops the spooler submission. `partial: true` means some data may already have reached the printer. A job that finished before the cancellation took effect resolves normally, and jobs already in the OS spool queue are not removed
+
+`winspool` targets accept `timeoutMs` (default `30000`). On timeout the spooler job is aborted if it has not been submitted yet
+
 ## PrinterMethodOptions
 
 Most app code does not need to pass `options`
@@ -692,9 +708,10 @@ Main error codes are listed below
 | `ERR_UNSUPPORTED_PLATFORM`            | Transport is not supported on the current OS      |
 | `ERR_PRINTER_NOT_FOUND`               | Saved printer id was not found                    |
 | `ERR_CONNECTION_TIMEOUT`              | Network connection timed out                      |
-| `ERR_WRITE_TIMEOUT`                   | Network write timed out                           |
+| `ERR_WRITE_TIMEOUT`                   | Network, Bluetooth, or Winspool write timed out   |
 | `ERR_DELIVERY_UNCONFIRMED`            | All bytes were submitted but the printer did not close the connection |
 | `ERR_PRINTER_NOT_READY`               | Printer reported a state that prevents printing   |
+| `ERR_PRINT_CANCELED`                  | Print was canceled through `signal`               |
 | `ERR_CONNECTION_REFUSED`              | Network connection was refused                    |
 | `ERR_HOST_NOT_FOUND`                  | Host lookup failed                                |
 | `ERR_NETWORK_UNREACHABLE`             | Network is unreachable                            |

@@ -16,6 +16,11 @@ export interface PrinterMethodOptions {
   winspool?: WinspoolBinding;
 }
 
+export interface PrintOptions extends PrinterMethodOptions {
+  // 대기 중이거나 전송 중인 출력을 취소합니다
+  signal?: AbortSignal;
+}
+
 export type ListPrinterType = "serial" | "usb" | "system" | "network" | "bluetooth";
 export type LegacyListPrinterType = "cups" | "winspool";
 export type AnyListPrinterType = ListPrinterType | LegacyListPrinterType;

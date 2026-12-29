@@ -11,7 +11,8 @@ import type { SystemPrinterDependencies, SystemPrinterInfo } from "./types.js";
 export async function printSystem(
   target: SystemPrinterTarget,
   data: Uint8Array,
-  dependencies: SystemPrinterDependencies = {}
+  dependencies: SystemPrinterDependencies = {},
+  signal?: AbortSignal
 ): Promise<PrintResult> {
   const backend = resolveSystemBackend(target, dependencies.platform);
 
@@ -21,8 +22,9 @@ export async function printSystem(
     return createWinspoolPrinter({
       type         : "winspool",
       printerName  : target.printerName,
-      documentName : target.documentName
-    }, dependencies.winspool).print(data);
+      documentName : target.documentName,
+      timeoutMs    : target.timeoutMs
+    }, dependencies.winspool).print(data, signal);
   }
 
   const { printRaw } = await import("#cups");
@@ -32,7 +34,7 @@ export async function printSystem(
     printerName  : target.printerName,
     documentName : target.documentName,
     timeoutMs    : target.timeoutMs
-  }, data, dependencies.cups);
+  }, data, dependencies.cups, signal);
 }
 
 export async function listSystemPrinters(

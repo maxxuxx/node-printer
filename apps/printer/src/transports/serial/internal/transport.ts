@@ -1,4 +1,4 @@
-import type { PrintResult, SerialPrinterTarget } from "#core";
+import { throwIfCanceled, type PrintResult, type SerialPrinterTarget } from "#core";
 
 import type { SerialPortConstructor } from "../types.js";
 import { calculateRemainingSerialCloseDelayMs } from "./pacing.js";
@@ -24,8 +24,8 @@ export class SerialPrinterTransport {
     this.sessionPool = getSerialSessionPool(SerialPort);
   }
 
-  print(data: Uint8Array): Promise<PrintResult> {
-    return enqueueSerialOperation(this.target.path, () => this.runPrint(data));
+  print(data: Uint8Array, signal?: AbortSignal): Promise<PrintResult> {
+    return enqueueSerialOperation(this.target.path, () => this.runPrint(data, signal));
   }
 
   queryStatus(query: Uint8Array, expectedBytes: number): Promise<Uint8Array> {
@@ -47,12 +47,14 @@ export class SerialPrinterTransport {
     return this.sessionPool.close(this.target.path);
   }
 
-  private async runPrint(data: Uint8Array): Promise<PrintResult> {
+  private async runPrint(data: Uint8Array, signal?: AbortSignal): Promise<PrintResult> {
+    throwIfCanceled(signal);
+
     const startedAt = Date.now();
     const session   = await this.sessionPool.acquire(this.target, this.SerialPort);
 
     try {
-      const bytesWritten = await session.write(data);
+      const bytesWritten = await session.write(data, signal);
       const durationMs   = Date.now() - startedAt;
       const closeDelayMs = calculateRemainingSerialCloseDelayMs(
         data.byteLength,

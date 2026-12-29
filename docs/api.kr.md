@@ -595,6 +595,22 @@ await savePrinter({
 | `removeSavedPrinter(id)`                 | `Promise<void>`                      | id로 삭제                    |
 | `clearSavedPrinters()`                   | `Promise<void>`                      | 전체 삭제                    |
 
+## 출력 취소
+
+`print`에 `AbortSignal`을 넘기면 대기 중이거나 전송 중인 출력을 취소할 수 있습니다
+
+```ts
+const controller = new AbortController();
+const job = print(target, receipt, { signal: controller.signal });
+
+controller.abort();
+await job; // ERR_PRINT_CANCELED
+```
+
+대기 중인 작업은 아무것도 보내지 않고 제거되며 `partial: false`로 거부됩니다. 전송이 시작된 뒤에는 연결을 닫거나 스풀러 등록을 중단하며, `partial: true`이면 일부 데이터가 이미 프린터에 도착했을 수 있습니다. 취소가 적용되기 전에 끝난 작업은 정상 완료되고, OS 스풀러에 이미 등록된 작업은 제거하지 않습니다
+
+`winspool` target은 `timeoutMs`를 지원하며 기본값은 `30000`입니다. 시간이 초과되면 아직 등록되지 않은 스풀러 작업을 중단합니다
+
 ## PrinterMethodOptions
 
 대부분의 앱 코드는 `options`를 넘기지 않아도 됩니다
@@ -663,9 +679,10 @@ native 모듈, adapter, 파일 시스템의 원본 오류는 `error.cause`에 �
 | `ERR_UNSUPPORTED_PLATFORM`            | 현재 OS에서 지원하지 않는 transport 사용 |
 | `ERR_PRINTER_NOT_FOUND`               | 저장된 프린터 id를 찾지 못함             |
 | `ERR_CONNECTION_TIMEOUT`              | 네트워크 연결 시간 초과                  |
-| `ERR_WRITE_TIMEOUT`                   | 네트워크 쓰기 시간 초과                  |
+| `ERR_WRITE_TIMEOUT`                   | 네트워크, Bluetooth, Winspool 쓰기 시간 초과 |
 | `ERR_DELIVERY_UNCONFIRMED`            | 전송은 끝났지만 프린터의 연결 종료를 확인하지 못함 |
 | `ERR_PRINTER_NOT_READY`               | 프린터가 출력할 수 없는 상태를 보고함    |
+| `ERR_PRINT_CANCELED`                  | `signal`로 출력이 취소됨                 |
 | `ERR_CONNECTION_REFUSED`              | 네트워크 연결 거부                       |
 | `ERR_HOST_NOT_FOUND`                  | host 조회 실패                           |
 | `ERR_NETWORK_UNREACHABLE`             | 네트워크 접근 불가                       |

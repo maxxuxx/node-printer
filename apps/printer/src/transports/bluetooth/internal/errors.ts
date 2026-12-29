@@ -19,7 +19,8 @@ export function normalizeBluetoothError(
           message  : error.message,
           cause    : error.cause,
           retryable: false,
-          partial  : true,
+          // 첫 쓰기 전에 취소된 경우만 전송 전으로 봅니다
+          partial  : error.code !== "ERR_PRINT_CANCELED" || error.partial,
           bytesWritten
         })
       : error;
