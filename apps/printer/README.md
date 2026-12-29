@@ -1,246 +1,119 @@
-# @maxxuxx/node-printer
+<div align="center">
 
-[한국어](README.ko.md)
+# 🖨️ @maxxuxx/node-printer
 
-Unified ESC/POS receipt printer API for Node.js and Electron
+**One ESC/POS printing API for Node.js and Electron**
 
-This package provides one entry point for serial, network, system queue, Bluetooth, CUPS, and Windows Spooler printers
+Network · Serial · Bluetooth · CUPS · Windows Spooler
 
-Transport packages are lazy-loaded so importing the package does not immediately load platform-specific native modules
+[![npm version](https://img.shields.io/npm/v/@maxxuxx/node-printer?style=flat-square&logo=npm&color=CB3837)](https://www.npmjs.com/package/@maxxuxx/node-printer)
+[![npm downloads](https://img.shields.io/npm/dm/@maxxuxx/node-printer?style=flat-square&color=CB3837)](https://www.npmjs.com/package/@maxxuxx/node-printer)
+[![CI](https://img.shields.io/github/actions/workflow/status/maxxuxx/node-printer/ci.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI)](https://github.com/maxxuxx/node-printer/actions/workflows/ci.yml)
+[![License](https://img.shields.io/npm/l/@maxxuxx/node-printer?style=flat-square&color=blue)](https://github.com/maxxuxx/node-printer/blob/main/LICENSE)
 
-## Tech Stack
+[GitHub](https://github.com/maxxuxx/node-printer) · [API Docs](https://github.com/maxxuxx/node-printer/blob/main/docs/api.md) · [Encoding Guide](https://github.com/maxxuxx/node-printer/blob/main/docs/encoding.md) · [한국어](https://github.com/maxxuxx/node-printer/blob/main/README.ko.md)
 
-| Area           | Stack                                  |
-| -------------- | -------------------------------------- |
-| Runtime        | Node.js 20+                            |
-| Language       | TypeScript                             |
-| Module output  | ESM and CommonJS                       |
-| Receipt output | ESC/POS bytes                          |
-| Transports     | Network, Serial, System, Bluetooth, CUPS, Windows Spooler |
-| Native loading | Lazy import with bundled prebuilds     |
+</div>
 
-## Install
+## ✨ Features
+
+- 🔌 **One API** — switch printers by changing the target, not the code
+- 📦 **Prebuilt native addons** — no compiler needed on install
+- 🧾 **Receipt builder** — items, totals, tables, QR, barcodes, images, and cash drawer
+- 🌏 **CJK-aware layout** — columns stay aligned in `cp949`, `cp932`, `gb18030`, and more
+- 🩺 **Status and paper width** — read printer state and match columns to the paper
+- 🛡️ **Safe delivery** — per-printer queue, timeouts, cancellation, and typed errors
+- 🟦 **TypeScript** — bundled types for ESM and CommonJS
+
+## 🚀 Quick Start
 
 ```bash
 npm install @maxxuxx/node-printer
 ```
 
-## Runtime Support
-
-| Runtime                         | Status          | Notes                                      |
-| ------------------------------- | --------------- | ------------------------------------------ |
-| Node.js CLI                     | ✅ Supported    | Node.js 20 or later                        |
-| Electron main process           | ✅ Supported    | Native addons load from the main process   |
-| Electron run-as-node worker     | ✅ Supported    | Windows winspool prebuilds support this from 1.3.1 |
-| Electron renderer direct import | ❌ Not recommended | Use preload or main IPC instead        |
-| Browser runtime                 | ❌ Not supported | Native `.node` addons cannot load there   |
-| Bun or Deno                     | ⚠️ Not guaranteed | Depends on `.node` addon compatibility  |
-| Android Node runtime            | ⚠️ Experimental | Prebuilds are included, permissions vary   |
-
-## What Works
-
-| Feature                       | Status       | Notes                                       |
-| ----------------------------- | ------------ | ------------------------------------------- |
-| Network TCP 9100              | ✅ Available | Works on Node runtimes with TCP socket access |
-| Serial COM or tty             | ✅ Available | Works on Windows, macOS, Linux, and Android prebuild targets |
-| CUPS printing                 | ✅ Available | Works on macOS and Linux                    |
-| Windows Spooler RAW           | ✅ Available | Works on Windows with bundled prebuilds     |
-| System queue                  | ✅ Available | Resolves to Winspool on Windows and CUPS on macOS/Linux |
-| Bluetooth SPP/system queue    | ✅ Available | Reuses Serial or system transports          |
-| Bluetooth LE                  | ✅ Adapter-based | Requires a device profile and injected adapter |
-| Printer status                | ✅ Available | Uses ESC/POS for serial and network, OS spooler for CUPS and Winspool |
-| Paper width columns           | ✅ Available | Resolves columns from driver width, paper preset, or manual columns |
-| Winspool on non-Windows       | ❌ Not used  | Throws `ERR_UNSUPPORTED_PLATFORM`           |
-| npm source build fallback     | ❌ Not used  | Published installs expect bundled prebuilds |
-
-## Quick Start
-
 ```ts
 import { createReceipt, print } from "@maxxuxx/node-printer";
 
-const receipt = createReceipt({ encoding: "cp949" })
+const receipt = createReceipt({ paper: "58mm", encoding: "cp949" })
   .initialize()
-  .text("테스트 출력")
+  .title("HARU COFFEE", { bold: true })
   .divider()
-  .text("NETWORK OK")
-  .feed(3)
-  .cut()
-  .encode();
-
-await print({
-  type: "network",
-  host: "192.168.0.50",
-  port: 9100
-}, receipt);
-```
-
-## Status and Paper Width
-
-```ts
-import { createReceipt, getPaperInfo, getStatus, print } from "@maxxuxx/node-printer";
-
-const target = { type: "winspool", printerName: "Receipt" } as const;
-
-const status = await getStatus(target);
-
-if (status.online !== false && !status.paperOut) {
-  const info = await getPaperInfo(target);
-  const receipt = createReceipt({ columns: info.columns, encoding: "cp949" })
-    .text("Width-aware print")
-    .cut()
-    .encode();
-
-  await print(target, receipt);
-}
-```
-
-Serial and network status use ESC/POS real-time status commands, while CUPS and Winspool read OS spooler status
-
-Use `createReceipt({ paper: "80mm" })` when the printer is connected directly and no driver width is available
-
-## Choose a Printer
-
-### Network
-
-```ts
-await print({
-  type: "network",
-  host: "192.168.0.50",
-  port: 9100,
-  timeoutMs: 5000,
-  retry: {
-    retries: 2,
-    minDelayMs: 100,
-    maxDelayMs: 1000,
-    factor: 2
-  }
-}, receipt);
-```
-
-### Serial
-
-```ts
-await print({
-  type: "serial",
-  path: "COM3",
-  baudRate: 9600
-}, receipt);
-```
-
-### CUPS
-
-```ts
-await print({
-  type: "cups",
-  printerName: "Receipt",
-  documentName: "Receipt"
-}, receipt);
-```
-
-### Windows Spooler
-
-```ts
-await print({
-  type: "winspool",
-  printerName: "Receipt",
-  documentName: "Receipt"
-}, receipt);
-```
-
-Winspool is available only on Windows
-
-The native binding uses bundled prebuilds and does not compile during npm install
-
-## Receipt Builder
-
-```ts
-const receipt = createReceipt({ columns: 42, encoding: "cp949" })
-  .initialize()
-  .align("center")
-  .bold()
-  .text("STORE NAME")
-  .bold(false)
-  .divider()
-  .row([
-    { text: "Americano", width: 32 },
-    { text: "4,500", width: 16, align: "right" }
+  .items([
+    { name: "아메리카노", quantity: 2, amount: 9000 },
+    { name: "Cheesecake", quantity: 1, amount: 6500 }
   ])
-  .qr("https://github.com/maxxuxx/node-printer")
+  .divider()
+  .totals([{ label: "TOTAL", amount: 15500, bold: true }])
+  .qr("https://example.com/orders/1024")
   .feed(3)
   .cut()
   .encode();
+
+await print({ type: "network", host: "192.168.0.50" }, receipt);
 ```
 
-Supported builder commands include text, rows, alignment, bold, underline, size, feed, cut, QR, barcode, image, and raw bytes
+```text
+          HARU COFFEE
+--------------------------------
+아메리카노 x2              9,000
+Cheesecake x1              6,500
+--------------------------------
+TOTAL                     15,500
+            [ QR ]
+```
 
-## Platform Support
+## 🔌 Connections
 
-| Platform          | Network           | Serial                 | CUPS         | Winspool     |
-| ----------------- | ----------------- | ---------------------- | ------------ | ------------ |
-| Windows ia32      | ✅ Supported      | ✅ Supported           | ❌ No        | ✅ Supported |
-| Windows x64       | ✅ Supported      | ✅ Supported           | ❌ No        | ✅ Supported |
-| Windows arm64     | ✅ Supported      | ✅ Supported           | ❌ No        | ✅ Supported |
-| macOS x64/arm64   | ✅ Supported      | ✅ Supported           | ✅ Supported | ❌ No        |
-| Linux x64/arm64   | ✅ Supported      | ✅ Supported           | ✅ Supported | ❌ No        |
-| Android arm/arm64 | ⚠️ Runtime dependent | ⚠️ Experimental prebuilds | ❌ No | ❌ No |
+| Connection      | Target                                                 |
+| --------------- | ------------------------------------------------------ |
+| Network (TCP)   | `{ type: "network", host: "192.168.0.50", port: 9100 }` |
+| Serial          | `{ type: "serial", path: "COM3", baudRate: 9600 }`      |
+| OS queue        | `{ type: "system", printerName: "Receipt" }`            |
+| Windows Spooler | `{ type: "winspool", printerName: "Receipt" }`          |
+| CUPS            | `{ type: "cups", printerName: "Receipt" }`              |
+| Bluetooth SPP   | `{ type: "bluetooth", mode: "spp", path: "COM5" }`      |
 
-Calling a winspool target on a non-Windows platform throws `ERR_UNSUPPORTED_PLATFORM`
-
-Android serial arm and arm64 prebuilds are included, but Android runtime support is experimental because serial device access depends on the host Node environment and OS permissions
-
-## List Printers
+`system` picks Windows Spooler or CUPS for the current OS. Bluetooth LE needs an adapter supplied by your app
 
 ```ts
-import { listPrinters } from "@maxxuxx/node-printer";
+import { getPaperInfo, getStatus, listPrinters } from "@maxxuxx/node-printer";
 
-const serialPorts = await listPrinters("serial");
-const usbPrinters = await listPrinters("usb");
-const networkPrinters = await listPrinters("network");
+const target = { type: "system", printerName: "Receipt" } as const;
+
+const printers    = await listPrinters("system");
+const status      = await getStatus(target);    // online, paperOut, coverOpen, ...
+const { columns } = await getPaperInfo(target); // pass to createReceipt({ columns })
 ```
 
-## Prebuilds
+## 💻 Platforms
 
-Normal installs use bundled serial prebuilds on Windows, macOS, Linux, and Android arm or arm64
+| OS                       | Network | Serial | CUPS | Windows Spooler |
+| ------------------------ | :-----: | :----: | :--: | :-------------: |
+| Windows x64, ia32, arm64 |   ✅    |   ✅   |  —   |       ✅        |
+| macOS x64, arm64         |   ✅    |   ✅   |  ✅  |        —        |
+| Linux x64, arm64         |   ✅    |   ✅   |  ✅  |        —        |
+| Android arm, arm64       |   ⚠️    |   ⚠️   |  —   |        —        |
 
-Normal installs use the bundled winspool prebuild when running on Windows
+⚠️ Experimental, depends on the runtime and device permissions
 
-Starting with `@maxxuxx/node-printer@1.3.1`, Windows winspool prebuilds delay-load `node.exe` so the same N-API addon can load under Node.js and Electron runtimes
+Requires **Node.js 20+**. In Electron, call it from the main process, not the renderer
 
-Direct native builds are available in the repository for maintainers and contributors who need to validate or refresh prebuild artifacts
+## 🛠️ Tech Stack
 
-| Path                        | Status          | When to use                                 |
-| --------------------------- | --------------- | ------------------------------------------- |
-| Bundled serial prebuild     | ✅ Recommended  | App installs and normal package usage       |
-| Bundled winspool prebuild   | ✅ Recommended  | Windows spooler app installs                |
-| Direct repository build     | ✅ Available    | Native validation and prebuild refresh work |
-| Source build during install | ❌ Not provided | Keeps npm installs predictable across OSes  |
+| Area         | Stack |
+| ------------ | ----- |
+| Library      | ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white) ![Node.js](https://img.shields.io/badge/Node.js-5FA04E?style=flat-square&logo=nodedotjs&logoColor=white) ![iconv-lite](https://img.shields.io/badge/iconv--lite-555555?style=flat-square) |
+| Native       | ![C++17](https://img.shields.io/badge/C++17-00599C?style=flat-square&logo=cplusplus&logoColor=white) ![Node-API](https://img.shields.io/badge/Node--API-5FA04E?style=flat-square&logo=nodedotjs&logoColor=white) ![SerialPort](https://img.shields.io/badge/SerialPort-555555?style=flat-square) |
+| Build & test | ![pnpm](https://img.shields.io/badge/pnpm-F69220?style=flat-square&logo=pnpm&logoColor=white) ![tsup](https://img.shields.io/badge/tsup-FF6B00?style=flat-square) ![Vitest](https://img.shields.io/badge/Vitest-6E9F18?style=flat-square&logo=vitest&logoColor=white) ![ESLint](https://img.shields.io/badge/ESLint-4B32C3?style=flat-square&logo=eslint&logoColor=white) ![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-2088FF?style=flat-square&logo=githubactions&logoColor=white) |
+| Test UI      | ![Svelte](https://img.shields.io/badge/Svelte-FF3E00?style=flat-square&logo=svelte&logoColor=white) ![Vite](https://img.shields.io/badge/Vite-646CFF?style=flat-square&logo=vite&logoColor=white) |
 
-## Errors
+## 📚 Documentation
 
-All package-level errors use `PrinterError`
+- [API usage](https://github.com/maxxuxx/node-printer/blob/main/docs/api.md) — targets, receipt builder, saved printers, cancellation, and error codes
+- [Encoding guide](https://github.com/maxxuxx/node-printer/blob/main/docs/encoding.md) — supported encodings and ESC/POS code pages
 
-```ts
-import { PrinterError, isPrinterError } from "@maxxuxx/node-printer";
+Bug reports, fixes, and test notes from real printers are welcome in [Issues](https://github.com/maxxuxx/node-printer/issues)
 
-try {
-  await printer.print(receipt);
-} catch (error) {
-  if (isPrinterError(error)) {
-    console.error(error.code, error.retryable);
-  }
-}
-```
+## 📄 License
 
-Common error codes include `ERR_INVALID_TARGET`, `ERR_UNSUPPORTED_PLATFORM`, `ERR_CONNECTION_TIMEOUT`, `ERR_WRITE_TIMEOUT`, `ERR_NATIVE_MODULE_UNAVAILABLE`, and transport-specific failure codes
-
-## Contributors Welcome
-
-Contributions are welcome for bug fixes, docs, platform checks, and printer validation notes
-
-## Repository
-
-[https://github.com/maxxuxx/node-printer](https://github.com/maxxuxx/node-printer)
-
-## License
-
-MIT
+[MIT](https://github.com/maxxuxx/node-printer/blob/main/LICENSE)
